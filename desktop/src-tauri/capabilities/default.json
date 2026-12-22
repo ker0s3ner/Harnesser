@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Only the app's own interface gets IPC. Browser panes are separate webviews and get nothing.",
+  "webviews": ["main"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

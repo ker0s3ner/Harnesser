@@ -1,0 +1,367 @@
+Screen {
+    background: $ai-bg;
+    color: $ai-text;
+}
+
+#root { height: 1fr; }
+
+/* ---------------------------------------------------------------- left */
+#sidebar {
+    width: 32;
+    background: $ai-panel;
+    border-right: solid $ai-line;
+    padding: 0 1;
+}
+#logo { height: auto; margin: 1 0 0 0; content-align: center middle; }
+.section {
+    color: $ai-dim;
+    margin: 1 0 0 0;
+    text-style: bold;
+}
+#chats {
+    height: 1fr;
+    background: transparent;
+    border: none;
+    padding: 0;
+    scrollbar-size-vertical: 1;
+    scrollbar-background: $ai-panel;
+    scrollbar-color: $ai-line2;
+}
+#chats > .tree--cursor { background: $ai-input; color: #ffffff; text-style: none; }
+#chats:focus > .tree--cursor { background: $ai-input2; }
+#chats > .tree--highlight-line { background: $ai-input; }
+#chats > .tree--guides { color: $ai-line2; }
+#chats > .tree--guides-hover { color: $ai-line2; }
+#chats > .tree--guides-selected { color: $ai-line2; }
+
+#footer { height: 3; border-top: solid $ai-line; margin: 1 0 0 0; }
+#footer Button {
+    width: 1fr;
+    min-width: 6;
+    height: 3;
+    border: none;
+    background: transparent;
+    color: #9a9a9a;
+    text-style: none;
+    padding: 0 1;
+}
+#footer Button:hover { background: $ai-input; color: $ai-text; }
+#footer Button:focus { background: $ai-input; text-style: none; }
+
+/* -------------------------------------------------------------- centre */
+#centre { width: 1fr; }
+#topbar {
+    height: 1;
+    padding: 0 2;
+    color: #8a8a8a;
+}
+SessionView { height: 1fr; }
+SessionView .log {
+    height: 1fr;
+    padding: 0 2;
+    scrollbar-size-vertical: 1;
+    scrollbar-background: $ai-bg;
+    scrollbar-color: $ai-line2;
+}
+SessionView .limits { height: auto; margin: 0 2; padding: 0 1; }
+SessionView .thinking {
+    height: auto;
+    padding: 0 2;
+    margin: 0 0 1 0;
+}
+
+/* slash-command palette (appears above the input while typing "/") */
+SessionView .palette {
+    display: none;
+    height: auto;
+    max-height: 11;
+    margin: 0 2;
+    background: $ai-panel;
+    border: round $ai-line2;
+    padding: 0;
+    scrollbar-size-vertical: 1;
+}
+SessionView .palette > .option-list--option-highlighted { background: $ai-input2; color: #ffffff; }
+SessionView .palette:focus > .option-list--option-highlighted { background: $ai-input2; }
+
+/* the input box: rounded card with thumbnails on top, text, then a bar with + … send */
+SessionView .inputbox {
+    height: auto;
+    margin: 0 2 1 2;
+    background: $ai-input;
+    border: round $ai-line2;
+    padding: 0 1;
+}
+SessionView .inputbox:focus-within { border: round $ai-dim; }
+SessionView .attachments { height: auto; width: 100%; margin: 1 0 0 0; overflow-x: auto; overflow-y: hidden; scrollbar-size-horizontal: 1; }
+SessionView .attachment {
+    width: 24;
+    min-width: 8;
+    height: auto;
+    margin: 0 1 0 0;
+    padding: 0;
+    background: $ai-input2;
+    border: round $ai-line2;
+}
+SessionView .attachment:hover { border: round #eb6f6f; }
+SessionView .att-bar { height: 1; padding: 0 1; color: $ai-dim; }
+SessionView .prompt {
+    height: 1;
+    margin: 1 0 0 0;
+    background: transparent;
+    border: none;
+    padding: 0 1;
+    color: #f0f0f0;
+}
+SessionView .prompt:focus { background: transparent; border: none; }
+SessionView .prompt .text-area--placeholder { color: #666666; }
+SessionView .prompt .text-area--cursor-line { background: transparent; }
+SessionView .inputbar { height: 1; margin: 1 0 0 0; }
+SessionView .plus {
+    width: 3;
+    height: 1;
+    content-align: center middle;
+    color: #cfcfcf;
+    background: $ai-input2;
+}
+SessionView .plus:hover { background: $ai-line2; color: #ffffff; }
+SessionView .status {
+    width: 1fr;
+    height: 1;
+    padding: 0 2;
+    color: #8a8a8a;
+}
+SessionView .status:hover { color: #ffffff; }
+SessionView .send {
+    width: 3;
+    height: 1;
+    content-align: center middle;
+    background: $ai-text;
+    color: $ai-bg;
+    text-style: bold;
+}
+SessionView .send:hover { background: #ffffff; }
+SessionView .send.-busy { background: #eb6f6f; color: #ffffff; }
+
+.user-msg { background: $ai-input; padding: 0 1; margin: 1 0 0 0; color: #ffffff; }
+.shell-cmd { color: #6fcf97; margin: 1 0 0 0; text-style: bold; }
+.shell-out { color: #d0d0d0; }
+.tool-note { color: $ai-dim; margin: 0 0 0 2; }
+.info-note { color: #9a9a9a; margin: 1 0 0 0; }
+.warn-note { color: #e0a84a; margin: 1 0 0 0; }
+.err-note { color: #eb6f6f; margin: 1 0 0 0; }
+.log Markdown { margin: 1 0 0 0; padding: 0; background: transparent; }
+.log MarkdownFence { background: $ai-panel; }
+
+MathBlock, VideoPlayer, MediaFrame {
+    height: auto;
+    margin: 1 0 0 0;
+}
+.media {
+    max-height: 24;
+}
+.caption { color: $ai-dim; }
+
+/* --------------------------------------------------------------- right */
+#context {
+    width: 36;
+    background: $ai-panel;
+    border-left: solid $ai-line;
+    height: 100%;
+    padding: 1 2;
+    overflow-y: auto;
+}
+
+/* ------------------------------------------------------- menus & dialogs */
+Screen { layers: base overlay; }
+
+.ctxmenu {
+    layer: overlay;
+    position: absolute;
+    background: $ai-panel;
+    border: round $ai-line2;
+    padding: 0;
+    scrollbar-size-vertical: 0;
+}
+.ctxmenu > .option-list--option-highlighted { background: $ai-input2; color: #ffffff; }
+.ctxmenu:focus > .option-list--option-highlighted { background: $ai-input2; }
+
+NameDialog, ConfirmDialog, AdvancedDialog, ProjectDialog {
+    align: center middle;
+    background: $ai-bg 85%;
+}
+.dialog {
+    width: 68;
+    height: auto;
+    max-height: 92%;
+    background: $ai-panel;
+    border: solid $ai-line2;
+    padding: 1 2;
+    overflow-y: auto;
+    scrollbar-size-vertical: 1;
+    scrollbar-background: $ai-panel;
+    scrollbar-color: $ai-line2;
+}
+.dlg-title { text-style: bold; color: #f0f0f0; margin: 0 0 1 0; }
+.dlg-label { color: $ai-dim; text-style: bold; margin: 1 0 0 0; }
+.dlg-note { color: $ai-dim; margin: 0 0 1 0; }
+.dlg-err { color: #eb6f6f; height: auto; }
+
+/* inputs: flat bars, same as the chat prompt */
+.dlg-input {
+    background: $ai-input;
+    border: none;
+    padding: 1 2;
+    height: 3;
+    color: #f0f0f0;
+}
+.dlg-input:focus { background: $ai-input2; border: none; }
+.dlg-input > .input--placeholder { color: #666666; }
+.dlg-input > .input--suggestion { color: #5a5a5a; }
+.dlg-input > .input--cursor { background: #e8e8e8; color: $ai-bg; }
+
+.dlg-add { height: 3; margin: 1 0 0 0; }
+.dlg-add Input { width: 1fr; }
+.dlg-add Button { margin-left: 1; }
+#cands { height: auto; color: #9a9a9a; padding: 0 1; margin: 0; }
+
+#folders { height: auto; background: $ai-panel; border: none; padding: 0 1; margin: 1 0 0 0; }
+.dlg-empty { color: #5a5a5a; padding: 1 0; text-align: center; width: 100%; }
+.dlg-row { height: 3; border-bottom: solid #1c1c1c; }
+.dlg-folder { width: 1fr; content-align: left middle; height: 3; color: #d0d0d0; }
+.dlg-x { min-width: 5; width: 5; background: transparent; color: #777777; }
+.dlg-x:hover { background: $ai-line2; color: #eb6f6f; }
+
+.dlg-buttons { height: 3; align-horizontal: right; margin: 1 0 0 0; }
+.dlg-buttons Button { margin-left: 1; }
+
+/* buttons: flat, monochrome; primary = light fill like the reference */
+.dialog Button {
+    border: none;
+    height: 3;
+    min-width: 12;
+    padding: 0 2;
+    background: #1e1e1e;
+    color: #cfcfcf;
+    text-style: none;
+}
+.dialog Button:hover { background: $ai-input2; color: #ffffff; }
+.dialog Button:focus { text-style: bold; background: $ai-input2; }
+.dialog Button.-primary { background: #e8e8e8; color: $ai-bg; text-style: bold; }
+.dialog Button.-primary:hover { background: #ffffff; }
+.dialog Button.-error { background: #7a2d2d; color: #ffffff; }
+.dialog Button.-error:hover { background: #944040; }
+
+AdvancedDialog TextArea { height: 12; background: $ai-input; border: none; padding: 1 2; }
+AdvancedDialog TextArea:focus { background: $ai-input2; border: none; }
+
+DragGhost {
+    layer: overlay;
+    position: absolute;
+    width: auto;
+    height: 1;
+    padding: 0 1;
+    background: $ai-input2;
+    color: #e8e8e8;
+}
+DragGhost.bad { background: #4a2326; color: #ffb4b4; }
+DragGhost.ok { background: #1f3a2a; color: #b9f3cf; }
+
+/* ------------------------------------------------------------ settings */
+SettingsScreen, ImagePreview { align: center middle; background: $ai-bg 85%; }
+.dialog.wide { width: 112; max-width: 96%; height: 92%; max-height: 92%; overflow-y: hidden; }
+SettingsScreen #s-body { height: 1fr; margin: 1 0 0 0; }
+SettingsScreen #s-nav {
+    width: 22;
+    height: 100%;
+    background: $ai-bg;
+    border: none;
+    padding: 1 0;
+    margin: 0 2 0 0;
+}
+SettingsScreen #s-nav > .option-list--option { padding: 0 2; height: 3; content-align: left middle; color: #9a9a9a; }
+SettingsScreen #s-nav > .option-list--option-highlighted { background: $ai-input; color: #ffffff; text-style: bold; }
+SettingsScreen #s-nav:focus > .option-list--option-highlighted { background: $ai-input2; }
+SettingsScreen #s-pages { width: 1fr; height: 100%; }
+SettingsScreen .spage { height: 100%; padding: 0 1 0 0; scrollbar-size-vertical: 1; scrollbar-background: $ai-panel; scrollbar-color: $ai-line2; }
+SettingsScreen .sh { color: $ai-dim; text-style: bold; margin: 1 0 1 0; }
+SettingsScreen .sd { color: #7d7d7d; }
+SettingsScreen .sd.pad { margin: 0 0 1 0; }
+SettingsScreen .st { color: #ececec; text-style: bold; }
+SettingsScreen .srow { height: auto; min-height: 3; padding: 0 2; margin: 0 0 1 0; background: $ai-bg; }
+SettingsScreen .slabel { width: 1fr; height: auto; padding: 0 2 0 0; }
+SettingsScreen .sctl { width: auto; height: auto; align-vertical: middle; }
+SettingsScreen Select { width: 30; }
+SettingsScreen SelectCurrent { background: $ai-input; border: none; padding: 0 2; height: 3; }
+SettingsScreen SelectOverlay { background: $ai-panel; border: round $ai-line2; }
+SettingsScreen .sctl Input { width: 18; margin-left: 1; }
+SettingsScreen .sctl Select { margin-left: 1; }
+SettingsScreen .num { width: 10 !important; }
+SettingsScreen Switch { background: transparent; }
+SettingsScreen TextArea { height: 10; background: $ai-input; border: none; padding: 1 2; }
+SettingsScreen TextArea:focus { background: $ai-input2; border: none; }
+SettingsScreen .keys { color: #bdbdbd; padding: 0 2; }
+SettingsScreen .keybtn { min-width: 20; background: $ai-input; color: #e8e8e8; text-style: bold; }
+SettingsScreen .keybtn.capturing { background: #3b3070; color: #ffffff; }
+
+/* effort slider: a sheet pinned to the bottom, like the reference */
+EffortScreen { align: center bottom; background: transparent; }
+EffortScreen #effort-sheet {
+    width: 100%;
+    height: auto;
+    background: $ai-panel;
+    border-top: solid #8b8fe8;
+    padding: 1 2;
+}
+EffortScreen #ef-title { color: #aab0ff; text-style: bold; }
+EffortScreen #ef-scale { width: 100%; content-align: center middle; text-align: center; margin: 1 0 0 0; height: 4; }
+EffortScreen #ef-note { width: 100%; text-align: center; margin: 1 0 1 0; }
+EffortScreen #ef-hint { color: $ai-dim; text-style: italic; }
+.preview { width: auto; height: auto; max-width: 100%; max-height: 100%; align: center middle; }
+.preview .caption { text-align: center; width: 100%; margin: 1 0 0 0; }
+SessionView .att-name { width: 1fr; color: $ai-dim; }
+SessionView .att-x { width: 2; color: #eb6f6f; text-style: bold; }
+SessionView .thumb { margin: 0; }
+
+/* -------------------------------------------------------------- tracker */
+TrackerScreen { align: center middle; background: $ai-bg 85%; }
+.dialog.tracker { width: 96%; height: 92%; max-height: 92%; overflow-y: hidden; }
+TrackerScreen .tr-head { height: 1; }
+TrackerScreen .tr-head .dlg-title { width: auto; margin: 0 2 0 0; }
+TrackerScreen #tr-sub { width: 1fr; color: $ai-dim; }
+TrackerScreen #tr-close { width: 5; min-width: 5; height: 1; padding: 0; }
+TrackerScreen .tr-body { height: 1fr; margin: 1 0 0 0; }
+TrackerScreen #tr-left { width: 36; margin-right: 2; }
+TrackerScreen #tr-projects { height: 1fr; background: $ai-panel; border: none; padding: 0; scrollbar-size-vertical: 1; }
+TrackerScreen #tr-projects > .option-list--option-highlighted { background: $ai-input2; color: #ffffff; }
+TrackerScreen #tr-right { width: 1fr; }
+TrackerScreen .tr-titlebar { height: 3; }
+TrackerScreen #tr-title { width: 1fr; content-align: left middle; height: 3; }
+TrackerScreen #tr-status { width: auto; min-width: 14; }
+TrackerScreen #tr-progress { height: 1; margin: 0 0 1 0; }
+TrackerScreen #tr-cols { height: 1fr; }
+TrackerScreen .tr-col { width: 1fr; margin-right: 1; }
+TrackerScreen .tr-colhead { height: 1; margin: 0 0 1 0; }
+TrackerScreen .tr-list { height: 1fr; background: $ai-panel; border: none; padding: 0; scrollbar-size-vertical: 1; }
+TrackerScreen .tr-list > .option-list--option-highlighted { background: $ai-input2; color: #ffffff; }
+TrackerScreen .tr-list:focus > .option-list--option-highlighted { background: $ai-line2; }
+TrackerScreen .tr-actions { height: 3; margin: 1 0 0 0; }
+TrackerScreen .tr-actions Button { margin-right: 1; min-width: 10; }
+TrackerScreen #tr-add { margin: 1 0 0 0; }
+SettingsScreen #accent { width: 18; }
+
+/* ---------------------------------------------------------------- panes */
+#stack { height: 1fr; }
+#stack > * { width: 1fr; height: 1fr; }
+#stack.-split > SessionView { border-top: solid $ai-line; }
+#stack.-split > SessionView.-focused { border-top: solid $ai-accent; }
+.termpane { border: round $ai-line2; background: $ai-bg; color: $ai-text; margin: 0 1 1 1; padding: 0 1; }
+.termpane:focus { border: round $ai-accent; }
+SessionView .inputbox.-shell, SessionView .inputbox.-shell:focus-within { border: round #7ee787; }
+
+/* ---------------------------------------------------------------- model picker */
+ModelPicker { align: center middle; }
+#picker { width: 72; max-width: 92%; height: 80%; background: $ai-panel; border: round $ai-line2; padding: 0 1; }
+#pk-q { border: none; background: $ai-input; margin: 1 0; height: 1; padding: 0 1; }
+#pk-list { height: 1fr; border: none; background: transparent; }
+#pk-hint { height: 1; color: $ai-dim; }

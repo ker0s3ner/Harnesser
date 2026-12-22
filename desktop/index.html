@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>aiterm</title>
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="brand" data-tauri-drag-region><span class="logo">❯_</span> aiterm</div>
+    <button id="new-chat" class="primary">＋ New chat</button>
+    <input id="search" placeholder="Search chats" spellcheck="false" />
+    <nav id="tree"></nav>
+    <footer>
+      <button id="open-memory">◈ Memory</button>
+      <button id="open-settings">⚙ Settings</button>
+    </footer>
+  </aside>
+  <main id="panes"></main>
+  <div id="modal" hidden></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

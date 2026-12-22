@@ -1,0 +1,86 @@
+//! Files under ~/.config/aiterm, shared with the terminal version.
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use serde::Serialize;
+use std::{fs, io::Write, path::PathBuf};
+use crate::procs::home;
+
+fn dir() -> PathBuf {
+    std::env::var_os("AITERM_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config/aiterm"))
+}
+
+#[tauri::command]
+pub fn store_read(name: String) -> Result<String, String> {
+    if !["desktop.json", "workspace.json", "state.json", "memory/facts.md"].contains(&name.as_str()) {
+        return Err("not a store file".into());
+    }
+    Ok(fs::read_to_string(dir().join(name)).unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn store_write(name: String, text: String) -> Result<(), String> {
+    if name != "desktop.json" { return Err("read only".into()); }
+    fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
+    let tmp = dir().join("desktop.json.tmp"); // write then rename, so a crash can't truncate the chats
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(tmp, dir().join(name)).map_err(|e| e.to_string())
+}
+
+fn append(path: PathBuf, text: &str) -> Result<(), String> {
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| e.to_string())?;
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn memory_append(text: String) -> Result<(), String> {
+    append(dir().join("memory/facts.md"), &text)
+}
+
+#[tauri::command]
+pub fn chat_log(id: String, text: String) -> Result<(), String> {
+    if !id.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("bad chat id".into()); }
+    append(dir().join(format!("memory/chats/{id}.md")), &text)
+}
+
+#[derive(Serialize)]
+pub struct Found { source: &'static str, path: String, text: String }
+
+/// Instruction and memory files other assistants keep on this computer. Nothing is imported until the user picks.
+#[tauri::command]
+pub fn import_scan() -> Vec<Found> {
+    let h = home();
+    let mut files: Vec<(&'static str, PathBuf)> = vec![
+        ("Claude Code", h.join(".claude/CLAUDE.md")), ("Codex", h.join(".codex/AGENTS.md")),
+        ("Gemini", h.join(".gemini/GEMINI.md")), ("Qwen", h.join(".qwen/QWEN.md")),
+    ];
+    let mut each = |source, folder: PathBuf| {
+        for e in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "md") && p.file_name().is_some_and(|n| n != "MEMORY.md") {
+                files.push((source, p));
+            }
+        }
+    };
+    each("Codex", h.join(".codex/memories"));
+    for e in fs::read_dir(h.join(".claude/projects")).into_iter().flatten().flatten() {
+        each("Claude Code", e.path().join("memory"));
+    }
+    files.into_iter().filter_map(|(source, p)| {
+        let mut text = fs::read_to_string(&p).ok()?;
+        if text.trim().is_empty() { return None; }
+        if text.len() > 6000 { let mut n = 6000; while !text.is_char_boundary(n) { n -= 1; } text.truncate(n); }
+        Some(Found { source, path: p.display().to_string(), text })
+    }).collect()
+}
+
+#[tauri::command]
+pub fn save_image(data: String, ext: String) -> Result<String, String> {
+    if !["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()) { return Err("not an image".into()); }
+    let bytes = B64.decode(data).map_err(|e| e.to_string())?;
+    let folder = dir().join("paste");
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let path = folder.join(format!("paste-{stamp}.{ext}"));
+    fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}

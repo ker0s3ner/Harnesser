@@ -1,0 +1,77 @@
+"""Tiny UI translations (labels, placeholders, hints). Anything missing falls back to English."""
+from __future__ import annotations
+
+EN = {
+    "placeholder": "Ask anything — or /help",
+    "thinking": "thinking…", "writing": "writing…", "interrupt": "esc to interrupt",
+    "settings": "Settings", "tracker": "Tracker", "save": "Save", "cancel": "Cancel",
+    "workspace": "WORKSPACE", "working": "working", "sessionbar": "session", "weekly": "weekly",
+    "left": "left", "resets": "resets", "nolimits": "usage limits appear after your first message",
+    "faster": "Faster", "smarter": "Smarter", "saved": "Settings saved",
+}
+
+TR = {
+    "lt": {"placeholder": "Klauskite bet ko — arba /help", "thinking": "mąsto…", "writing": "rašo…",
+           "interrupt": "esc nutraukti", "settings": "Nustatymai", "tracker": "Sekiklis", "save": "Išsaugoti",
+           "cancel": "Atšaukti", "workspace": "DARBO ERDVĖ", "working": "dirba", "sessionbar": "sesija",
+           "weekly": "savaitė", "left": "liko", "resets": "atsinaujina", "faster": "Greičiau",
+           "smarter": "Protingiau", "saved": "Nustatymai išsaugoti",
+           "nolimits": "limitai atsiras po pirmos žinutės"},
+    "es": {"placeholder": "Pregunta lo que quieras — o /help", "thinking": "pensando…", "writing": "escribiendo…",
+           "interrupt": "esc para interrumpir", "settings": "Ajustes", "tracker": "Seguimiento", "save": "Guardar",
+           "cancel": "Cancelar", "workspace": "ESPACIO DE TRABAJO", "working": "trabajando", "sessionbar": "sesión",
+           "weekly": "semanal", "left": "restante", "resets": "se reinicia", "faster": "Más rápido",
+           "smarter": "Más listo", "saved": "Ajustes guardados",
+           "nolimits": "los límites aparecen tras tu primer mensaje"},
+    "fr": {"placeholder": "Demandez ce que vous voulez — ou /help", "thinking": "réflexion…", "writing": "écriture…",
+           "interrupt": "échap pour interrompre", "settings": "Réglages", "tracker": "Suivi", "save": "Enregistrer",
+           "cancel": "Annuler", "workspace": "ESPACE DE TRAVAIL", "working": "en cours", "sessionbar": "session",
+           "weekly": "hebdo", "left": "restant", "resets": "réinitialisation", "faster": "Plus rapide",
+           "smarter": "Plus malin", "saved": "Réglages enregistrés",
+           "nolimits": "les limites apparaissent après votre premier message"},
+    "de": {"placeholder": "Frag irgendwas — oder /help", "thinking": "denkt nach…", "writing": "schreibt…",
+           "interrupt": "Esc zum Abbrechen", "settings": "Einstellungen", "tracker": "Tracker", "save": "Speichern",
+           "cancel": "Abbrechen", "workspace": "ARBEITSBEREICH", "working": "arbeitet", "sessionbar": "Sitzung",
+           "weekly": "wöchentlich", "left": "übrig", "resets": "Reset", "faster": "Schneller",
+           "smarter": "Klüger", "saved": "Einstellungen gespeichert",
+           "nolimits": "Limits erscheinen nach deiner ersten Nachricht"},
+    "pt": {"placeholder": "Pergunte qualquer coisa — ou /help", "thinking": "pensando…", "writing": "escrevendo…",
+           "interrupt": "esc para interromper", "settings": "Configurações", "tracker": "Acompanhamento",
+           "save": "Salvar", "cancel": "Cancelar", "workspace": "ESPAÇO DE TRABALHO", "working": "trabalhando",
+           "sessionbar": "sessão", "weekly": "semanal", "left": "restante", "resets": "reinicia",
+           "faster": "Mais rápido", "smarter": "Mais inteligente", "saved": "Configurações salvas",
+           "nolimits": "os limites aparecem após sua primeira mensagem"},
+    "it": {"placeholder": "Chiedi qualsiasi cosa — o /help", "thinking": "sto pensando…", "writing": "scrivendo…",
+           "interrupt": "esc per interrompere", "settings": "Impostazioni", "tracker": "Tracker", "save": "Salva",
+           "cancel": "Annulla", "workspace": "AREA DI LAVORO", "working": "al lavoro", "sessionbar": "sessione",
+           "weekly": "settimanale", "left": "rimasto", "resets": "si azzera", "faster": "Più veloce",
+           "smarter": "Più intelligente", "saved": "Impostazioni salvate",
+           "nolimits": "i limiti compaiono dopo il primo messaggio"},
+    "ru": {"placeholder": "Спросите что угодно — или /help", "thinking": "думает…", "writing": "пишет…",
+           "interrupt": "esc — прервать", "settings": "Настройки", "tracker": "Трекер", "save": "Сохранить",
+           "cancel": "Отмена", "workspace": "РАБОЧЕЕ ПРОСТРАНСТВО", "working": "работает", "sessionbar": "сессия",
+           "weekly": "неделя", "left": "осталось", "resets": "сброс", "faster": "Быстрее", "smarter": "Умнее",
+           "saved": "Настройки сохранены", "nolimits": "лимиты появятся после первого сообщения"},
+    "zh": {"placeholder": "随便问 — 或输入 /help", "thinking": "思考中…", "writing": "输出中…",
+           "interrupt": "按 esc 中断", "settings": "设置", "tracker": "追踪", "save": "保存", "cancel": "取消",
+           "workspace": "工作区", "working": "运行中", "sessionbar": "会话", "weekly": "每周", "left": "剩余",
+           "resets": "重置", "faster": "更快", "smarter": "更聪明", "saved": "设置已保存",
+           "nolimits": "发送第一条消息后显示用量限制"},
+    "ja": {"placeholder": "何でも聞いてください — または /help", "thinking": "考え中…", "writing": "書き込み中…",
+           "interrupt": "esc で中断", "settings": "設定", "tracker": "トラッカー", "save": "保存", "cancel": "キャンセル",
+           "workspace": "ワークスペース", "working": "作業中", "sessionbar": "セッション", "weekly": "週間",
+           "left": "残り", "resets": "リセット", "faster": "より速く", "smarter": "より賢く", "saved": "設定を保存しました",
+           "nolimits": "最初のメッセージ後に使用制限が表示されます"},
+    "ko": {"placeholder": "무엇이든 물어보세요 — 또는 /help", "thinking": "생각 중…", "writing": "작성 중…",
+           "interrupt": "esc로 중단", "settings": "설정", "tracker": "트래커", "save": "저장", "cancel": "취소",
+           "workspace": "작업 공간", "working": "작업 중", "sessionbar": "세션", "weekly": "주간", "left": "남음",
+           "resets": "초기화", "faster": "더 빠르게", "smarter": "더 똑똑하게", "saved": "설정이 저장되었습니다",
+           "nolimits": "첫 메시지 이후 사용 한도가 표시됩니다"},
+}
+
+LANG_NAMES = {"en": "English", "lt": "Lithuanian", "es": "Spanish", "fr": "French", "de": "German", "pt": "Portuguese",
+              "it": "Italian", "ru": "Russian", "zh": "Chinese", "ja": "Japanese", "ko": "Korean"}
+
+
+def t(lang: str, key: str) -> str:
+    return TR.get(lang, {}).get(key) or EN.get(key, key)

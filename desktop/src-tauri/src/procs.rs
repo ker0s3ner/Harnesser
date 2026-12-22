@@ -1,0 +1,242 @@
+use serde::Serialize;
+use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::Mutex, time::Duration};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::{io::{AsyncReadExt, AsyncWriteExt}, process::Command, sync::mpsc};
+
+/// The only programs the interface may start through proc_start / proc_capture.
+const ALLOWED: &[&str] = &["claude", "codex", "gemini", "agy", "opencode", "qwen", "ollama", "lms", "git"];
+
+enum Ctl { Input(String), Kill }
+
+#[derive(Default)]
+pub struct Procs(Mutex<HashMap<String, mpsc::UnboundedSender<Ctl>>>);
+
+#[derive(Serialize, Clone)]
+struct ProcEvent { id: String, kind: &'static str, data: String }
+
+#[derive(Serialize)]
+pub struct EnvInfo { os: &'static str, arch: &'static str, home: String, bins: Vec<String> }
+
+pub fn fix_path() {
+    #[cfg(unix)]
+    {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        if let Ok(out) = std::process::Command::new(shell)
+            .args(["-ilc", "printf '\\n__P__%s\\n' \"$PATH\""])
+            .stdin(Stdio::null())
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(p) = text.lines().find_map(|l| l.strip_prefix("__P__")) {
+                std::env::set_var("PATH", p);
+            }
+        }
+    }
+}
+
+pub fn home() -> PathBuf {
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn workdir(cwd: &str) -> PathBuf {
+    let p = PathBuf::from(cwd);
+    if p.is_dir() { p } else { home() }
+}
+
+fn resolve(bin: &str) -> Result<PathBuf, String> {
+    if !ALLOWED.contains(&bin) {
+        return Err(format!("{bin} is not a program aiterm runs"));
+    }
+    which::which(bin).map_err(|_| format!("{bin} is not installed"))
+}
+
+fn base(program: &PathBuf) -> Command {
+    let mut c = Command::new(program);
+    c.kill_on_drop(true);
+    #[cfg(unix)]
+    c.process_group(0);
+    #[cfg(windows)]
+    c.creation_flags(0x0800_0000); // no console window
+    c
+}
+
+fn kill_tree(pid: u32) {
+    #[cfg(unix)]
+    unsafe { libc::killpg(pid as i32, libc::SIGKILL); }
+    #[cfg(windows)]
+    { let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).output(); }
+}
+
+fn emit(app: &AppHandle, id: &str, kind: &'static str, data: String) {
+    let _ = app.emit_to("main", "proc", ProcEvent { id: id.into(), kind, data });
+}
+
+/// Run a command, streaming complete lines ("out"/"err") or raw chunks, then "exit" with the code.
+fn launch(app: AppHandle, id: String, mut cmd: Command, stdin: Option<String>, keep_stdin: bool, lines: bool) -> Result<(), String> {
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    app.state::<Procs>().0.lock().unwrap().insert(id.clone(), tx);
+    tauri::async_runtime::spawn(async move {
+        let pid = child.id().unwrap_or(0);
+        let mut input = child.stdin.take();
+        if let (Some(text), Some(w)) = (stdin, input.as_mut()) {
+            let _ = w.write_all(text.as_bytes()).await;
+        }
+        if !keep_stdin {
+            input = None; // closes the pipe so the CLI sees end of input
+        }
+        let readers: Vec<_> = [
+            ("out", child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>)),
+            ("err", child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>)),
+        ]
+        .into_iter()
+        .filter_map(|(kind, r)| r.map(|mut r| {
+            let (app, id) = (app.clone(), id.clone());
+            tauri::async_runtime::spawn(async move {
+                let mut pending: Vec<u8> = Vec::new();
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = r.read(&mut buf).await {
+                    if n == 0 { break; }
+                    if !lines {
+                        emit(&app, &id, kind, String::from_utf8_lossy(&buf[..n]).into_owned());
+                        continue;
+                    }
+                    pending.extend_from_slice(&buf[..n]);
+                    while let Some(i) = pending.iter().position(|b| *b == b'\n') {
+                        let line: Vec<u8> = pending.drain(..=i).collect();
+                        emit(&app, &id, kind, String::from_utf8_lossy(&line[..i]).into_owned());
+                    }
+                }
+                if !pending.is_empty() {
+                    emit(&app, &id, kind, String::from_utf8_lossy(&pending).into_owned());
+                }
+            })
+        }))
+        .collect();
+        let status = loop {
+            tokio::select! {
+                s = child.wait() => break s,
+                msg = rx.recv() => match msg {
+                    Some(Ctl::Input(t)) => { if let Some(w) = input.as_mut() { let _ = w.write_all(t.as_bytes()).await; } }
+                    _ => { kill_tree(pid); break child.wait().await; }
+                }
+            }
+        };
+        for r in readers {
+            let _ = tokio::time::timeout(Duration::from_secs(2), r).await;
+        }
+        app.state::<Procs>().0.lock().unwrap().remove(&id);
+        let code = status.ok().and_then(|s| s.code()).unwrap_or(-1);
+        emit(&app, &id, "exit", code.to_string());
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn env_info() -> EnvInfo {
+    let bins = ALLOWED.iter().chain(["xcrun"].iter()).filter(|b| which::which(b).is_ok()).map(|b| b.to_string()).collect();
+    EnvInfo { os: std::env::consts::OS, arch: std::env::consts::ARCH, home: home().display().to_string(), bins }
+}
+
+#[tauri::command]
+pub async fn proc_start(app: AppHandle, id: String, bin: String, args: Vec<String>, stdin: String, cwd: String) -> Result<(), String> {
+    let mut c = base(&resolve(&bin)?);
+    c.args(args).current_dir(workdir(&cwd));
+    if bin == "qwen" {
+        // Qwen Code insists on a key even when it talks to a local Ollama, which ignores it.
+        let local = std::fs::read_to_string(home().join(".qwen/settings.json")).unwrap_or_default();
+        if local.contains("127.0.0.1:11434") || local.contains("localhost:11434") {
+            c.env("OPENAI_API_KEY", "ollama").env("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1");
+        }
+    }
+    launch(app, id, c, Some(stdin), false, true)
+}
+
+#[tauri::command]
+pub async fn proc_capture(bin: String, args: Vec<String>) -> Result<String, String> {
+    let mut c = base(&resolve(&bin)?);
+    c.args(args).stdin(Stdio::null());
+    let out = tokio::time::timeout(Duration::from_secs(25), c.output())
+        .await
+        .map_err(|_| "timed out".to_string())?
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    if out.status.success() { Ok(text) } else { Err(format!("{text}{}", String::from_utf8_lossy(&out.stderr))) }
+}
+
+/// `!command` typed by the user in a chat.
+#[tauri::command]
+pub async fn shell_start(app: AppHandle, id: String, command: String, cwd: String) -> Result<(), String> {
+    #[cfg(unix)]
+    let mut c = {
+        let mut c = base(&PathBuf::from(std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into())));
+        c.args(["-lc", &command]);
+        c
+    };
+    #[cfg(windows)]
+    let mut c = {
+        let mut c = base(&PathBuf::from("powershell.exe"));
+        c.args(["-NoLogo", "-NoProfile", "-Command", &command]);
+        c
+    };
+    c.current_dir(workdir(&cwd));
+    launch(app, id, c, None, true, false)
+}
+
+#[tauri::command]
+pub fn proc_stdin(state: State<Procs>, id: String, data: String) {
+    if let Some(tx) = state.0.lock().unwrap().get(&id) { let _ = tx.send(Ctl::Input(data)); }
+}
+
+#[tauri::command]
+pub fn proc_kill(state: State<Procs>, id: String) {
+    if let Some(tx) = state.0.lock().unwrap().get(&id) { let _ = tx.send(Ctl::Kill); }
+}
+
+/// Local model servers only.
+fn local_url(url: &str) -> Result<reqwest::Url, String> {
+    let u = reqwest::Url::parse(url).map_err(|e| e.to_string())?;
+    match (u.scheme(), u.host_str()) {
+        ("http", Some("127.0.0.1" | "localhost")) => Ok(u),
+        _ => Err("only http://127.0.0.1 and http://localhost are allowed".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn http_get(url: String) -> Result<String, String> {
+    let r = reqwest::Client::new().get(local_url(&url)?).timeout(Duration::from_millis(900)).send().await;
+    r.map_err(|e| e.to_string())?.text().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn http_stream(app: AppHandle, id: String, url: String, body: String) -> Result<(), String> {
+    let url = local_url(&url)?;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    app.state::<Procs>().0.lock().unwrap().insert(id.clone(), tx);
+    tauri::async_runtime::spawn(async move {
+        let run = async {
+            let mut r = reqwest::Client::new().post(url).header("content-type", "application/json").body(body)
+                .send().await.map_err(|e| e.to_string())?;
+            if !r.status().is_success() {
+                return Err(format!("HTTP {}: {}", r.status(), r.text().await.unwrap_or_default()));
+            }
+            let mut pending: Vec<u8> = Vec::new();
+            while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
+                pending.extend_from_slice(&chunk);
+                while let Some(i) = pending.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = pending.drain(..=i).collect();
+                    emit(&app, &id, "out", String::from_utf8_lossy(&line[..i]).into_owned());
+                }
+            }
+            Ok::<(), String>(())
+        };
+        let code = tokio::select! {
+            r = run => match r { Ok(()) => "0", Err(e) => { emit(&app, &id, "err", e); "1" } },
+            _ = rx.recv() => "-1",
+        };
+        app.state::<Procs>().0.lock().unwrap().remove(&id);
+        emit(&app, &id, "exit", code.into());
+    });
+    Ok(())
+}
