@@ -33,11 +33,62 @@ export function buddy(provider: string): string {
   return (cache[provider] ??= `<svg class="buddy" viewBox="0 0 11 9" shape-rendering="crispEdges" aria-hidden="true">${rects([...body(bot), ...feet], paint(bot))}</svg>`);
 }
 
-/** Whoever visits the composer is the assistant you're talking to: two walking frames, 16 × 11. */
-export function walkerFrames(provider: string): string {
-  const bot = BOTS[provider] ?? BOTS.claude;
-  const steps = bot.floats ? [["...+...+...", ".....+....."], [".....+.....", "...+...+..."]]
-    : [["..##...##..", ".##.....##."], ["...##.##...", "...##.##..."]];
-  return steps.map((legs) => `<svg viewBox="0 0 16 11" shape-rendering="crispEdges">${rects([...body(bot), ...legs], paint(bot), 2.5)}</svg>`).join("");
-}
+// Whoever visits the composer is the assistant you're talking to: side view, facing right, two walking frames.
+type Walker = { fur: Record<string, string>; body: string[]; legs: string[][] };
+const EYE = "#1b1a1f";
+
+const CAT: Walker = {
+  fur: { "#": "#e4e2dd", "=": "#a9a6a0", "+": "#ffffff", o: EYE },
+  body: ["..........#...#.", "#.........##.##.", "#.........#####.", "#.........##o#o.", ".#........####+.", ".##########++++.",
+         "..#=##=##=###...", "..##########....", "..#########+...."],
+  legs: [["..#.#....#.#....", ".#...#..#...#..."], ["...##.....##....", "...##.....##...."]],
+};
+
+const WALKERS: Record<string, Walker> = {
+  claude: { // fox
+    fur: { "#": "#d97757", "=": "#a9502f", "+": "#f8e9dd", o: EYE },
+    body: [".........#....#.", ".........##..##.", ".........######.", "++.......##o#o#.", "+##......####+++", ".###......##+++.",
+           "..###########+..", "...##########...", "....########+..."],
+    legs: [["....=.=..=.=....", "...=..=.=..=...."], [".....==...==....", ".....==...==...."]],
+  },
+  codex: { // robot
+    fur: { "#": "#74aa9c", "=": "#4d7a70", "+": "#d5ece7", o: EYE },
+    body: [".......+........", ".......#........", "....########....", "....#++++++#....", "....#+o++o+#....", "....#++++++#....",
+           "....########....", "..##.######.##..", ".....##==##....."],
+    legs: [["....==....==....", "...===....===..."], [".....==..==.....", ".....==..==....."]],
+  },
+  antigravity: { // jellyfish
+    fur: { "#": "#4f8df7", "=": "#2f68c9", "+": "#cfe0ff", o: EYE },
+    body: [".....######.....", "...##########...", "..##++########..", "..##+#########..", "..#####o####o#..", "..############..",
+           "..############..", "...##########...", "...=.=.==.=.=..."],
+    legs: [["..=..=.==..=.=..", "..=...=..=...=.."], ["...=.=..=.=.=...", "....=...=...=..."]],
+  },
+  opencode: { // hamster
+    fur: { "#": "#f5b942", "=": "#c48a1d", "+": "#fff0cc", o: EYE },
+    body: ["................", ".........#...#..", "........#######.", ".....##########.", "...#########o#o.", "..############++",
+           "..##++++++####+.", ".###++++++++##..", ".##++++++++###.."],
+    legs: [["...==.....==....", "..==.......==..."], ["....==...==.....", "....==...==....."]],
+  },
+  ollama: CAT,
+  qwen: { // owl
+    fur: { "#": "#a970ff", "=": "#f2a93b", "+": "#e6d5ff", o: EYE },
+    body: ["....#......#....", "....##....##....", "....########....", "...#++####++#...", "...#+o+##+o+#...", "...#++####++#...",
+           "...#####=####...", "..###++++++###..", "..##.++++++.##.."],
+    legs: [["......=..=......", ".....==..==....."], [".......==.......", "......====......"]],
+  },
+  lmstudio: { // frog
+    fur: { "#": "#8b8fe8", "=": "#5d61bd", "+": "#dfe0ff", o: EYE },
+    body: ["................", ".........##..##.", "........#o##o##.", "........#######.", "....###########.", "..#############.",
+           ".######+++++++..", ".#####++++++++..", "######.+++++#..."],
+    legs: [["==..=......=..=.", "=...==.....==..."], ["==.==.....==.==.", "................"]],
+  },
+};
+WALKERS.gemini = WALKERS.antigravity;
+
+/** Two walking frames, 16 × 11. */
+export const walkerFrames = (provider: string): string => {
+  const w = WALKERS[provider] ?? CAT;
+  return w.legs.map((legs) => `<svg viewBox="0 0 16 11" shape-rendering="crispEdges">${[...w.body, ...legs].flatMap((row, y) =>
+    [...row].map((c, x) => (w.fur[c] ? `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${w.fur[c]}"/>` : ""))).join("")}</svg>`).join("");
+};
 export const walker = (provider = "") => `<div class="cat" data-who="${provider}" aria-hidden="true"><i>${walkerFrames(provider)}</i></div>`;

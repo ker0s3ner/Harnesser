@@ -6,7 +6,7 @@ import { I } from "./icons";
 import { logo } from "./logo";
 import { delegation, Mark, marks, Mentionable } from "./marks";
 import { esc } from "./md";
-import { loadCatalog } from "./picker";
+import { catalogNow, loadCatalog } from "./picker";
 import { PROVIDERS } from "./providers";
 import { Chat, env, newChat, state, ui, usable } from "./state";
 
@@ -24,9 +24,11 @@ const BUILT: Record<string, [string, (chat: Chat) => void]> = {
   terminal: ["Open a terminal here", (c) => ui.terminal(c.cwd)],
 };
 
-async function loadModels() {
+// read afresh each time: the lists arrive after the box is already on screen
+function loadModels() {
   const enabled = new Set(usable().map((p) => p.key)), all: Mentionable[] = [];
-  for (const [provider, list] of await loadCatalog()) {
+  void loadCatalog();
+  for (const [provider, list] of catalogNow()) {
     if (!enabled.has(provider) || (provider === "gemini" && enabled.has("antigravity"))) continue;
     for (const [model, label, efforts] of list) {
       if (!model) continue;
@@ -50,8 +52,8 @@ async function loadCommands(cwd: string) {
   }
 }
 
-export const prepare = (cwd: string) => Promise.all([loadModels(), loadSkills(), loadCommands(cwd)]).catch(() => {});
-const known = () => ({ models, skills: skills.keys(), commands: [...Object.keys(BUILT), ...custom.keys()] });
+export const prepare = (cwd: string) => Promise.all([loadSkills(), loadCommands(cwd)]).catch(() => {});
+const known = () => { loadModels(); return { models, skills: skills.keys(), commands: [...Object.keys(BUILT), ...custom.keys()] }; };
 export const found = (text: string) => marks(text, known());
 
 /** A /command that only does something in the app. True when the text was one. */
@@ -116,6 +118,7 @@ function filesIn(cwd: string): Promise<string[]> {
 
 async function choices(chat: Chat, sign: string, query: string): Promise<Choice[]> {
   await prepare(chat.cwd);
+  loadModels();
   const q = query.toLowerCase(), has = (s: string) => s.toLowerCase().replace(/\s+/g, "").includes(q);
   if (sign === "$") return [...skills].filter(([n]) => has(n)).slice(0, 40).map(([n, about]) => ({ icon: I.memory, label: n, note: about, insert: `$${n} ` }));
   if (sign === "/") return [
@@ -177,6 +180,11 @@ export function attach(input: HTMLTextAreaElement, chat: () => Chat) {
   input.addEventListener("input", () => { draw(); void look(); });
   input.addEventListener("scroll", () => (mirror.scrollTop = input.scrollTop));
   input.addEventListener("click", close);
+  // the marks sit under the box, so the pointer is matched to them by place
+  const hover = (x: number, y: number) => mirror.querySelectorAll(".mention").forEach((m) =>
+    m.classList.toggle("hover", [...m.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)));
+  input.addEventListener("mousemove", (e) => hover(e.clientX, e.clientY));
+  input.addEventListener("mouseleave", () => hover(-1, -1));
   input.addEventListener("blur", () => setTimeout(close, 150));
   menu.addEventListener("mousedown", (e) => e.preventDefault());
   menu.addEventListener("click", (e) => choose(shown[+((e.target as HTMLElement).closest("button")?.dataset.i ?? -1)]));

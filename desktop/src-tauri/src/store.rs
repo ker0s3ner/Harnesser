@@ -112,7 +112,7 @@ pub fn save_image(data: String, ext: String) -> Result<String, String> {
 }
 
 /// Codex writes its rate limits into its session logs: the newest reading, if there is one.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn codex_limits() -> Option<serde_json::Value> {
     use std::io::{Read, Seek, SeekFrom};
     fn newest(dir: PathBuf, depth: u8, out: &mut Vec<(std::time::SystemTime, PathBuf)>) {

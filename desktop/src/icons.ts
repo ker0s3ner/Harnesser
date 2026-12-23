@@ -15,7 +15,7 @@ export const I = {
   forward: svg('<path d="M5 12h14M13 6l6 6-6 6"/>'),
   chat: svg('<path d="M20 11a8 8 0 0 1-11.6 7.1L4 19l1-4A8 8 0 1 1 20 11z"/>'),
   code: svg('<path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/>'),
-  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  plus: `<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1" shape-rendering="crispEdges" aria-hidden="true"><path d="M7 2v10M2 7h10"/></svg>`,
   mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
   send: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
   stop: svg('<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>'),

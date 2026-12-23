@@ -162,13 +162,14 @@ function shell() {
 async function boot() {
   const started = performance.now();
   const status = (s: string) => ($("#splash p").textContent = s);
-  document.querySelector("#splash .bar")!.insertAdjacentHTML("beforebegin", walker("claude"));
   status("Loading your chats");
   await initEvents();
   await load();
   await loadPicture();
   applyLook();
   document.body.classList.add(env.os);
+  // one of each, hopping in along the bar (the season's easter eggs apply to them too)
+  $("#splash .parade").innerHTML = ["claude", "codex", "antigravity", "opencode", "ollama", "qwen", "lmstudio"].map((p) => walker(p)).join("");
   status("Finding assistants");
   Object.assign(ui, { show, refresh, active: () => view.chat.id, modelPicker: (chat: Chat, anchor?: Element) => modelPicker(chat, anchor ?? document.querySelector(".dock .model"), () => { redraw(chat.id); refresh(); }), prefs: (tab?: string) => preferences(tab), browser: side.openBrowser,
                       preview: side.openPreview, agentBrowser: side.agentBrowser, sources: side.openSources, file: side.openFile, terminal: side.openTerminal });
@@ -188,7 +189,13 @@ async function boot() {
   addEventListener("wipe", () => { [...state.chats].forEach(removeChat); });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyLook);
   addEventListener("keydown", (e) => {
-    if (e.key === "Escape") return closeMenus();
+    if (e.key === "Escape") {
+      // with something open, Esc only closes that
+      const open = document.querySelector(".menu, .modal, .onboard:not([hidden])");
+      closeMenus();
+      if (!open && !(e.target as HTMLElement).closest("input, textarea, .xterm")) running.get(current().id)?.stop();
+      return;
+    }
     if (document.querySelector(".onboard:not([hidden])")) return; // no shortcuts behind the welcome screen
     // on Windows, plain Ctrl shortcuts belong to the shell while a terminal is focused
     if (env.os !== "macos" && !e.shiftKey && (e.target as HTMLElement).closest(".xterm")) return;

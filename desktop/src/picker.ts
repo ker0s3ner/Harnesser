@@ -1,21 +1,39 @@
 // The model menu: assistants down the side, their models in the middle, the chosen one's thinking level on the right.
 import { I } from "./icons";
-import { logo } from "./logo";
+import { buddy } from "./buddies";
 import { dialog } from "./menu";
 import { esc } from "./md";
-import { EFFORTS, Model, PROVIDERS } from "./providers";
+import { CLAUDE_MODELS, EFFORTS, Model, PROVIDERS } from "./providers";
 import { Chat, env, installed, save, state, ui, usable } from "./state";
 import { exhausted, refreshUsage } from "./usage";
 
-let catalog: Promise<[string, Model[]][]> | null = null;
 const known: Record<string, Model> = {};
+// Some tools take many seconds to list their models, so the last answer is shown until the new one arrives.
+const KEY = "harnesser.models";
+const lists: Record<string, Model[]> = (() => { try { return JSON.parse(localStorage.getItem(KEY) ?? "") || {}; } catch { return {}; } })();
+const learn = (p: string, models: Model[]) => { for (const m of models) known[`${p}/${m[0]}`] = m; };
+for (const [p, models] of Object.entries(lists)) learn(p, models);
+learn("claude", CLAUDE_MODELS); // known without asking anyone
+
+const waiting = new Set<string>();
+const watchers = new Set<() => void>();
+let catalog: Promise<void> | null = null;
+/** Asks every assistant for its models, once. */
 export const loadCatalog = () => (catalog ??= Promise.all(installed().map(async (p) => {
+  waiting.add(p.key);
   const models = await p.models(state.settings).catch(() => [] as Model[]);
-  for (const m of models) known[`${p.key}/${m[0]}`] = m;
-  return [p.key, models] as [string, Model[]];
-})));
+  // a tool that failed answers with nothing but its default: keep the list from last time
+  const failed = !p.local && models.every(([id]) => !id) && lists[p.key]?.some(([id]) => id);
+  if (!failed) { lists[p.key] = models; learn(p.key, models); localStorage.setItem(KEY, JSON.stringify(lists)); }
+  waiting.delete(p.key);
+  watchers.forEach((f) => f());
+})).then(() => {}));
+/** What is known right now, without waiting for anyone. */
+export const catalogNow = () => installed().map((p) => [p.key, lists[p.key] ?? []] as [string, Model[]]);
 
 export const modelName = (p: string, m: string) => known[`${p}/${m}`]?.[1] ?? (m || PROVIDERS[p]?.label || p);
+/** The name under a reply: the model's own, with "Claude" in front of Claude's short ones. */
+export const fullName = (p: string, m: string) => (p === "claude" && m ? `Claude ${modelName(p, m)}` : modelName(p, m));
 /** The effort levels a model accepts; none for tools that ignore effort. */
 export const effortsFor = (p: string, m: string): string[] =>
   known[`${p}/${m}`]?.[2] ?? (["claude", "codex", "opencode"].includes(p) ? EFFORTS : []);
@@ -41,36 +59,35 @@ export async function modelPicker(chat: Chat, anchor: Element | null, done: () =
     d.el.style.maxHeight = Math.max(r.top, innerHeight - r.bottom) - 24 + "px";
   }
   input.focus();
-  const [all] = await Promise.all([loadCatalog(), refreshUsage()]);
-  if (!d.el.isConnected) return;
+  void loadCatalog();
   const enabled = new Set(usable().map((p) => p.key));
   // Antigravity runs Google's Gemini models, so it stands in for the Gemini CLI's bare "Default"
   if (enabled.has("antigravity")) enabled.delete("gemini");
-  const groups = all.filter(([p]) => enabled.has(p));
+  const groups = () => catalogNow().filter(([p]) => enabled.has(p));
   const title = (p: string) => (p === "antigravity" || p === "gemini" ? "Gemini" : PROVIDERS[p].label);
   const starred = () => new Set(state.settings.favorites);
-  let shownFrom = groups.some(([p]) => p === chat.provider) ? chat.provider : groups[0]?.[0] ?? "";
+  let shownFrom = enabled.has(chat.provider) ? chat.provider : groups()[0]?.[0] ?? "";
   let index = 0, everything = false;
   const opts = () => Array.from(list.querySelectorAll<HTMLElement>(".opt:not(.off)"));
   const mark = () => opts().forEach((o, i) => { o.classList.toggle("sel", i === index); if (i === index) o.scrollIntoView({ block: "nearest" }); });
   const row = (p: string, m: string, text: string, key: number) => {
     const current = p === chat.provider && m === chat.model, out = exhausted(p), paid = needsCredits(p, m), star = starred().has(`${p}/${m}`);
-    return `<div class="opt ${current ? "current" : ""} ${out ? "off" : ""} ${paid ? "paid" : ""}" data-p="${p}" data-m="${esc(m)}" title="${esc(out || (paid ? "Not part of a subscription: needs paid credits or an API key" : ""))}">${logo(p)}<span>${esc(text)}${current ? ' <b class="tick">✓</b>' : ""}</span>` +
+    return `<div class="opt ${current ? "current" : ""} ${out ? "off" : ""} ${paid ? "paid" : ""}" data-p="${p}" data-m="${esc(m)}" title="${esc(out || (paid ? "Not part of a subscription: needs paid credits or an API key" : ""))}">${buddy(p)}<span>${esc(text)}${current ? ' <b class="tick">✓</b>' : ""}</span>` +
       `${paid ? '<i class="token">Credits</i>' : ""}<button class="star ${star ? "on" : ""}" title="${star ? "Remove from" : "Add to"} favourites">${I.star}</button>${key < 9 && !out ? `<kbd>${env.os === "macos" ? "⌘" : "^"}${key + 1}</kbd>` : ""}</div>`;
   };
   const draw = () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean), fav = starred();
     const matches = (p: string, text: string) => words.every((w) => `${title(p)} ${PROVIDERS[p].label} ${text}`.toLowerCase().includes(w));
     // searching looks everywhere; otherwise one assistant, or the favourites
-    const rows = groups.filter(([p]) => words.length || shownFrom === "*" || p === shownFrom)
+    const rows = groups().filter(([p]) => words.length || shownFrom === "*" || p === shownFrom)
       .flatMap(([p, models]) => models.filter(([m, text]) => matches(p, text) && (words.length || shownFrom !== "*" || fav.has(`${p}/${m}`))).map(([m, text]) => [p, m, text] as const));
     const cut = !everything && !words.length && rows.length > 8 ? 6 : rows.length;
     const out = !words.length && shownFrom !== "*" ? exhausted(shownFrom) : "";
     list.innerHTML = (out ? `<p class="none">${esc(out)}</p>` : "") + rows.slice(0, cut).map(([p, m, text], i) => row(p, m, text, i)).join("") +
       (cut < rows.length ? '<button class="more">Show more</button>' : "") ||
-      `<p class="none">${shownFrom === "*" && !words.length ? "No favourites yet. Star a model to keep it here." : "No matches"}</p>`;
+      `<p class="none">${waiting.has(shownFrom) || (waiting.size && (words.length || shownFrom === "*")) ? "Looking for models…" : shownFrom === "*" && !words.length ? "No favourites yet. Star a model to keep it here." : "No matches"}</p>`;
     rail.innerHTML = `<button data-rail="*" class="${shownFrom === "*" ? "on" : ""}" title="Favourites">${I.star}</button>` +
-      groups.map(([p]) => `<button data-rail="${p}" class="${shownFrom === p ? "on" : ""} ${exhausted(p) ? "spent" : ""}" title="${esc(title(p))}${p === "antigravity" ? " (via Antigravity)" : PROVIDERS[p].local ? " (on this computer)" : ""}">${logo(p)}</button>`).join("") +
+      groups().map(([p]) => `<button data-rail="${p}" class="${shownFrom === p ? "on" : ""} ${exhausted(p) ? "spent" : ""}" title="${esc(title(p))}${p === "antigravity" ? " (via Antigravity)" : PROVIDERS[p].local ? " (on this computer)" : ""}">${buddy(p)}</button>`).join("") +
       `<span></span><button data-add title="Assistants">${I.plus}</button>`;
     const levels = effortsFor(chat.provider, chat.model);
     side.hidden = !levels.length;
@@ -117,4 +134,15 @@ export async function modelPicker(chat: Chat, anchor: Element | null, done: () =
     if ("access" in b.dataset) { state.settings.yolo = !state.settings.yolo; save(); done(); draw(); }
   });
   draw();
+  // later answers are drawn in without moving the keyboard selection
+  const update = () => {
+    if (!d.el.isConnected) return void watchers.delete(update);
+    const at = opts()[index], id = at && `${at.dataset.p}/${at.dataset.m}`;
+    draw();
+    const again = opts().findIndex((o) => `${o.dataset.p}/${o.dataset.m}` === id);
+    if (again >= 0) { index = again; mark(); }
+  };
+  for (const f of watchers) f(); // drops menus that have closed
+  watchers.add(update);
+  void refreshUsage().then(update);
 }

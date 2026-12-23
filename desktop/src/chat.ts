@@ -12,7 +12,7 @@ import { logo } from "./logo";
 import { cite, hoverCards, Source } from "./sources";
 import { Ev, PROVIDERS, Turn } from "./providers";
 import { buddy, walker, walkerFrames } from "./buddies";
-import { cap, effortsFor, loadCatalog, modelName } from "./picker";
+import { cap, effortsFor, fullName, loadCatalog, modelName } from "./picker";
 import { asset } from "./asset";
 import { giftsHtml } from "./gifts";
 import { changesCard, fillDiff, parsePatch } from "./diff";
@@ -31,6 +31,10 @@ type Running = { stop(): void; input?(text: string): void; label: string; since:
 export const running = new Map<string, Running>();
 const views = new Set<ChatView>();
 export const redraw = (chatId?: string) => views.forEach((v) => (!chatId || v.chat.id === chatId) && v.draw());
+
+/** Rewrites an element only when what it should hold changes: replacing an icon mid-click loses the click. */
+const holds = new WeakMap<Element, string>();
+const put = (el: Element, html: string) => { if (holds.get(el) !== html) { holds.set(el, html); el.innerHTML = html; } };
 
 const IMAGE = /^image\/(png|jpe?g|gif|webp)$/;
 
@@ -58,7 +62,7 @@ export function ago(at?: number): string {
 }
 
 export class ChatView {
-  log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; queued = false; branch = ""; shown = -1;
+  log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; queued = false; stuck = true; landed = false; branch = ""; shown = -1;
   el = document.createElement("div");
 
   constructor(public chat: Chat) {
@@ -78,8 +82,11 @@ export class ChatView {
     this.log = this.el.querySelector(".log")!;
     this.input = this.el.querySelector("textarea")!;
     const picker = this.el.querySelector<HTMLInputElement>("input[type=file]")!;
-    this.log.addEventListener("scroll", () => this.jump(), { passive: true });
-    new ResizeObserver(() => this.jump()).observe(this.log);
+    this.log.addEventListener("scroll", () => { this.stuck = this.below() < 80; this.jump(); }, { passive: true });
+    // the composer growing shrinks the log: whoever was at the bottom stays there
+    new ResizeObserver(() => { if (!this.landed) this.land(); else if (this.stuck) this.log.scrollTop = this.log.scrollHeight; this.jump(); }).observe(this.log);
+    // a picture arriving late makes the chat taller
+    this.log.addEventListener("load", () => { if (this.stuck) this.log.scrollTop = this.log.scrollHeight; }, true);
     this.el.querySelector(".jump")!.addEventListener("click", () => this.log.scrollTo({ top: this.log.scrollHeight, behavior: "smooth" }));
     this.el.querySelector(".todos")!.addEventListener("click", (e) => {
       if (!(e.target as HTMLElement).closest("header")) return;
@@ -194,9 +201,20 @@ export class ChatView {
   destroy() { views.delete(this); this.el.remove(); }
   focus() { this.input.focus(); }
 
+  below() { return this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight; }
+
+  /** A chat opens at the last message you sent, so its answer reads from the start. */
+  land() {
+    const sent = [...this.log.querySelectorAll<HTMLElement>(".msg.user")].pop();
+    if (!this.log.clientHeight || !this.chat.messages.length) return;
+    this.landed = true;
+    this.log.scrollTop = sent ? this.log.scrollTop + sent.getBoundingClientRect().top - this.log.getBoundingClientRect().top - 24 : this.log.scrollHeight;
+    this.stuck = this.below() < 80;
+  }
+
   /** The way back down, offered once you have scrolled away from the newest message. */
   jump() {
-    this.el.querySelector<HTMLElement>(".jump")!.hidden = !this.chat.messages.length || this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 120;
+    this.el.querySelector<HTMLElement>(".jump")!.hidden = !this.chat.messages.length || this.below() < 120;
   }
 
   /** Messages waiting for the current reply to end. */
@@ -211,7 +229,7 @@ export class ChatView {
         <button class="icon" data-q="now" data-i="${i}" title="${busy ? "Stop the reply and send this now" : "Send now"}">${I.send}</button>
         <button class="icon" data-q="edit" data-i="${i}" title="Edit">${I.edit}</button>
         <button class="icon" data-q="drop" data-i="${i}" title="Remove">${I.close}</button></div>`).join("");
-    if (box.innerHTML !== html) box.innerHTML = html;
+    put(box, html);
   }
 
   /** What the assistant has planned and how far along it is. */
@@ -224,7 +242,7 @@ export class ChatView {
     box.classList.toggle("folded", folded);
     const html = `<header><b>Tasks</b><small>${done} of ${list.length}</small><span>${folded && now ? esc(now.active ?? now.text) : ""}</span>${I.chevron}</header>` +
       (folded ? "" : `<ul>${list.map((t) => `<li class="${t.status}${busy ? " busy" : ""}"><i>${t.status === "completed" ? I.check : ""}</i><span>${esc(t.status === "in_progress" && busy ? t.active ?? t.text : t.text)}</span></li>`).join("")}</ul>`);
-    if (box.innerHTML !== html) box.innerHTML = html;
+    put(box, html);
   }
 
   folderItems(): Item[] {
@@ -351,7 +369,7 @@ export class ChatView {
     }
     flush();
     const last = spoken[spoken.length - 1];
-    const who = last ? [PROVIDERS[last.provider ?? ""]?.label, last.model, ago(last.at)].filter(Boolean).join(" · ") : "";
+    const who = last ? [last.provider && fullName(last.provider, last.model ?? ""), ago(last.at)].filter(Boolean).join(" · ") : "";
     const at = last ? this.chat.messages.indexOf(last) : from;
     const card = changed.length && !live ? changesCard(changed, this.chat.messages.indexOf(asked!)) : "";
     return `<div class="msg ai" data-n="${at}" data-from="${from}" data-to="${to}">${head}${body.join("")}${card}${spoken.length ? `<div class="actions"><button class="icon" data-m="copy" title="Copy">${I.copy}</button>
@@ -366,7 +384,7 @@ export class ChatView {
   }
 
   draw() {
-    const stick = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 80;
+    const stick = this.landed && this.below() < 80, at = this.log.scrollTop;
     const open = Array.from(this.log.querySelectorAll("details"), (d) => d.open);
     this.el.classList.toggle("fresh", !this.chat.messages.length);
     const had = this.shown, now = this.chat.messages.length;
@@ -416,7 +434,7 @@ export class ChatView {
     });
     this.tasks();
     this.queue();
-    if (stick) this.log.scrollTop = this.log.scrollHeight;
+    if (!this.landed) this.land(); else this.log.scrollTop = stick ? this.log.scrollHeight : at;
     this.jump();
     this.status();
   }
@@ -431,7 +449,7 @@ export class ChatView {
   status() {
     const c = this.chat, p = PROVIDERS[c.provider];
     const q = (s: string) => this.el.querySelector<HTMLElement>(s)!;
-    q(".model").innerHTML = `${logo(c.provider)}<span>${esc(modelName(c.provider, c.model))}</span>${c.effort && effortsFor(c.provider, c.model).length ? `<em data-level="${c.effort}">${cap(c.effort)}</em>` : ""}${state.settings.fast && c.provider === "codex" ? "<em>⚡</em>" : ""}`;
+    put(q(".model"), `${logo(c.provider)}<span>${esc(modelName(c.provider, c.model))}</span>${c.effort && effortsFor(c.provider, c.model).length ? `<em data-level="${c.effort}">${cap(c.effort)}</em>` : ""}${state.settings.fast && c.provider === "codex" ? "<em>⚡</em>" : ""}`);
     q(".model").classList.toggle("spent", !!exhausted(c.provider));
     q(".model").title = `${p?.label ?? c.provider} — change model`;
     q(".nomemory").hidden = !c.noMemory;
@@ -439,34 +457,34 @@ export class ChatView {
     q(".composer").dataset.effort = effortsFor(c.provider, c.model).length ? c.effort : "";
     const pet = q(".cat");
     if (pet.dataset.who !== c.provider) { pet.dataset.who = c.provider; pet.firstElementChild!.innerHTML = walkerFrames(c.provider); }
-    q(".yolo").innerHTML = `${I.shield}<span>${state.settings.yolo ? "Bypass" : "Ask first"}</span>`;
+    put(q(".yolo"), `${I.shield}<span>${state.settings.yolo ? "Bypass" : "Ask first"}</span>`);
     q(".yolo").title = state.settings.yolo ? "Runs commands and edits without asking" : "May edit files in this folder only";
     q(".yolo").classList.toggle("on", state.settings.yolo);
     const code = c.kind === "code";
     q(".yolo").hidden = !code;
-    q(".folder").innerHTML = `${I.folder} ${esc(c.cwd.split(/[/\\]/).filter(Boolean).pop() ?? "/")}`;
+    put(q(".folder"), `${I.folder} ${esc(c.cwd.split(/[/\\]/).filter(Boolean).pop() ?? "/")}`);
     q(".folder").title = c.cwd;
     const fresh = !c.messages.length, hour = new Date().getHours();
     q(".folder").hidden = !code || fresh; // the headline already names it
-    q(".hero h1").innerHTML = code
+    put(q(".hero h1"), code
       ? `Start a chat in <button data-a="folder" title="${esc(c.cwd)}">${I.folder}${esc(c.cwd === env.home ? "home" : c.cwd.split(/[/\\]/).filter(Boolean).pop() ?? "/")}</button>`
-      : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+      : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
     const run = running.get(c.id);
     this.input.placeholder = run ? (run.input ? "Type to answer a running command…" : "Queue your next message…") : fresh ? (code ? "What do you want to build?" : "How can I help?") : "Reply, or !command to run it in your shell";
     q(".branch").hidden = !code || !this.branch;
-    q(".branch").innerHTML = `${I.branch} ${esc(this.branch)}`;
+    put(q(".branch"), `${I.branch} ${esc(this.branch)}`);
     const busy = !!run && !this.input.value && !this.files.length;
     const warn = blocked(c, this.input.value);
     q(".warn").textContent = warn;
     q(".warn").hidden = !warn;
-    q(".send").innerHTML = busy ? I.stop : I.send;
+    put(q(".send"), busy ? I.stop : I.send);
     q(".send").title = busy ? "Stop" : run && !run.input ? "Queue message" : "Send";
     q(".send").classList.toggle("idle", !busy && !this.input.value.trim() && !this.files.length);
     const meter: string[] = [];
     for (const { label, used } of windows(c.provider)) {
       meter.push(`<span title="${label}: ${Math.round((1 - used) * 100)}% left">${label}<b><u style="width:${(1 - used) * 100}%"></u></b></span>`);
     }
-    q(".meter").innerHTML = meter.join("");
+    put(q(".meter"), meter.join(""));
   }
 
   async send() {
@@ -493,7 +511,7 @@ export class ChatView {
 
 function dispatch(chat: Chat, { text, files }: Queued) {
   // a message going out is what you want to see
-  views.forEach((v) => v.chat.id === chat.id && requestAnimationFrame(() => (v.log.scrollTop = v.log.scrollHeight)));
+  views.forEach((v) => v.chat.id === chat.id && requestAnimationFrame(() => { v.landed = v.stuck = true; v.log.scrollTop = v.log.scrollHeight; }));
   if (text.startsWith("!")) shell(chat, text.slice(1).trim());
   else void turn(chat, text || "Describe the attached image.", files);
 }

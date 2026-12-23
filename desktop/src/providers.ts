@@ -63,27 +63,29 @@ const withMemory = (t: Turn) => {
 function cli(bin: string, args: string[], stdin: string, cwd: string, emit: (e: Ev) => void,
              line: (e: any) => void, finished: () => boolean) {
   const id = uid();
-  let stderr = "", stopped = false;
+  let stderr = "", stopped = false, over = () => {};
   const done = new Promise<void>((resolve) => {
+    over = resolve;
     onProc(id, (e) => {
+      if (stopped) return;
       if (e.kind === "out") { const j = json(e.data); if (j) line(j); }
       else if (e.kind === "err") stderr = (stderr + e.data + "\n").slice(-1500);
       else {
-        if (!finished() && !stopped) emit({ kind: "error", text: stderr.trim() || `${bin} exited without a reply` });
+        if (!finished()) emit({ kind: "error", text: stderr.trim() || `${bin} exited without a reply` });
         resolve();
       }
     });
     invoke("proc_start", { id, bin, args, stdin, cwd }).catch((err) => { emit({ kind: "error", text: String(err) }); resolve(); });
   });
-  return { done, stop: () => { stopped = true; invoke("proc_kill", { id }); } };
+  return { done, stop: () => { stopped = true; invoke("proc_kill", { id }); over(); } };
 }
+
+export const CLAUDE_MODELS: Model[] = [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-6", "Opus 5.6"],
+  ["claude-sonnet-5-6", "Sonnet 5.6"], ["claude-haiku-5-5", "Haiku 5.5"]];
 
 const claude: Provider = {
   key: "claude", label: "Claude", bin: "claude", color: "#d97757", resumes: true,
-  async models() {
-    return [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-6", "Opus 5.6"],
-            ["claude-sonnet-5-6", "Sonnet 5.6"], ["claude-haiku-5-5", "Haiku 5.5"]];
-  },
+  async models() { return CLAUDE_MODELS; },
   run(t, emit) {
     const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                   "--input-format", "stream-json"];
@@ -301,9 +303,11 @@ function local(key: "ollama" | "lmstudio", label: string, color: string, bin: st
       const system = [t.guide, t.memory].filter(Boolean).join("\n\n");
       const messages = [...(system ? [{ role: "system", content: system }] : []), user];
       const body = JSON.stringify({ model: t.model, messages, stream: true });
-      let got = false, failed = false, stopped = false;
+      let got = false, failed = false, stopped = false, over = () => {};
       const done = new Promise<void>((resolve) => {
+        over = resolve;
         onProc(id, (e) => {
+          if (stopped) return;
           if (e.kind === "out") {
             const line = openai ? e.data.replace(/^data:\s*/, "") : e.data;
             const j = json(line);
@@ -313,14 +317,14 @@ function local(key: "ollama" | "lmstudio", label: string, color: string, bin: st
             if (j?.done) emit({ kind: "usage", input: j.prompt_eval_count ?? 0, output: j.eval_count ?? 0 });
           } else if (e.kind === "err") { failed = true; emit({ kind: "error", text: `${e.data}\nIs ${label}'s server running?` }); }
           else {
-            if (!got && !failed && !stopped) emit({ kind: "error", text: `${label} returned no text` });
+            if (!got && !failed) emit({ kind: "error", text: `${label} returned no text` });
             resolve();
           }
         });
         const url = t.urls[key] + (openai ? "/v1/chat/completions" : "/api/chat");
         invoke("http_stream", { id, url, body }).catch((err) => { emit({ kind: "error", text: String(err) }); resolve(); });
       });
-      return { done, stop: () => { stopped = true; invoke("proc_kill", { id }); } };
+      return { done, stop: () => { stopped = true; invoke("proc_kill", { id }); over(); } };
     },
   };
 }

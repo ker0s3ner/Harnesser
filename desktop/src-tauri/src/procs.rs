@@ -180,7 +180,7 @@ pub async fn proc_start(app: AppHandle, id: String, bin: String, args: Vec<Strin
 pub async fn proc_capture(bin: String, args: Vec<String>) -> Result<String, String> {
     let mut c = base(&resolve(&bin)?);
     c.args(args).stdin(Stdio::null());
-    let out = tokio::time::timeout(Duration::from_secs(25), c.output())
+    let out = tokio::time::timeout(Duration::from_secs(60), c.output())
         .await
         .map_err(|_| "timed out".to_string())?
         .map_err(|e| e.to_string())?;
