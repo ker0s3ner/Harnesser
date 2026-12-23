@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Harnesser",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "dev.harnesser.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -33,6 +33,12 @@
       "dangerousDisableAssetCspModification": [
         "style-src"
       ]
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/ker0s3ner/Harnesser/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIzM0I1NTg4NDgzNEQyM0EKUldRNjBqUklpRlU3SSs3VkpoNStmTHlMd3NobE1TZUIraFp5QkFUb3ZCbG91WWJWSVRuSlcrcGMK"
     }
   },
   "bundle": {

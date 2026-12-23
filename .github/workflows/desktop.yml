@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: mac-apple-silicon, os: macos-latest, target: aarch64-apple-darwin, bundles: "app,dmg" }
+          - { name: mac-apple-silicon, os: macos-15-intel, target: aarch64-apple-darwin, bundles: "app,dmg" }
           - { name: mac-intel, os: macos-15-intel, target: x86_64-apple-darwin, bundles: "app,dmg" }
           - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, bundles: "nsis,msi" }
     runs-on: ${{ matrix.os }}
@@ -29,7 +29,20 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with: { workspaces: desktop/src-tauri }
       - run: npm ci
-      - run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      # the tag sets the version; update files are only made when the signing key is there
+      - name: Build
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          config=$(node -e '
+            const c = {};
+            if (process.env.GITHUB_REF_TYPE === "tag") c.version = process.env.GITHUB_REF_NAME.slice(1);
+            if (process.env.TAURI_SIGNING_PRIVATE_KEY) c.bundle = { createUpdaterArtifacts: true };
+            console.log(JSON.stringify(c));
+          ')
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config "$config"
       # fixed names, so the download links on the site never change
       - name: Collect installers
         shell: bash
@@ -37,6 +50,13 @@ jobs:
           mkdir out
           for f in src-tauri/target/${{ matrix.target }}/release/bundle/*/*.{dmg,exe,msi}; do
             [ -f "$f" ] && cp "$f" "out/Harnesser-${{ matrix.name }}.${f##*.}"
+          done
+          b=src-tauri/target/${{ matrix.target }}/release/bundle
+          for f in "$b"/macos/*.app.tar.gz; do
+            [ -f "$f" ] && cp "$f" out/Harnesser-${{ matrix.name }}.app.tar.gz && cp "$f.sig" out/Harnesser-${{ matrix.name }}.app.tar.gz.sig
+          done
+          for f in "$b"/nsis/*.exe.sig; do
+            [ -f "$f" ] && cp "$f" out/Harnesser-${{ matrix.name }}.exe.sig
           done
           ls -l out
       - uses: actions/upload-artifact@v4
@@ -54,6 +74,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
+      # the file installed apps read to learn about this release
+      - name: Write latest.json
+        run: |
+          cat > latest.js <<'JS'
+          const fs = require("fs");
+          const tag = process.env.GITHUB_REF_NAME, base = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${tag}/`;
+          const files = { "darwin-aarch64": "Harnesser-mac-apple-silicon.app.tar.gz", "darwin-x86_64": "Harnesser-mac-intel.app.tar.gz", "windows-x86_64": "Harnesser-windows-x64.exe" };
+          const platforms = {};
+          for (const [key, file] of Object.entries(files))
+            if (fs.existsSync(`out/${file}.sig`)) platforms[key] = { signature: fs.readFileSync(`out/${file}.sig`, "utf8").trim(), url: base + file };
+          if (Object.keys(platforms).length)
+            fs.writeFileSync("out/latest.json", JSON.stringify({ version: tag.slice(1), pub_date: new Date().toISOString(), platforms }, null, 2));
+          JS
+          node latest.js
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Harnesser ${GITHUB_REF_NAME#v}" --generate-notes

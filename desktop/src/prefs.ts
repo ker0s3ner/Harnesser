@@ -5,6 +5,7 @@ import { I } from "./icons";
 import { esc } from "./md";
 import { ask, confirmBox, dialog } from "./menu";
 import { PROVIDERS } from "./providers";
+import { checkForUpdates } from "./updates";
 import { applyBackground, BACKGROUNDS, cssFor, hasPicture, setPicture } from "./background";
 import { editNodes, env, facts, importTerminalChats, installed, nodes, removeFact, save, shortPath, state, Settings, ui, usable } from "./state";
 
@@ -147,7 +148,8 @@ export function preferences(tab = "general") {
       field("Chats", `${state.chats.filter((c) => c.messages.length).length} saved. Shared folder: ~/.config/aiterm`, `<button id="export">Copy all as JSON</button>`) +
       field("Terminal version", "Bring over chats made in the terminal app.", `<button id="reimport">Import chats</button>`) +
       field("Delete all chats", "Memory and files on disk are kept.", `<button class="warn" id="wipe">Delete…</button>`);
-    if (name === "about") html += field("Harnesser", "Version 0.1.0", "") + field("This computer", `${env.os} ${env.arch}`, "") +
+    if (name === "about") html += field("Harnesser", `Version ${esc(await invoke<string>("app_version").catch(() => ""))}`, `<button id="check">Check for updates</button>`) +
+      field("Check automatically", "Looks on GitHub for a newer release.", toggle("autoUpdate")) + field("This computer", `${env.os} ${env.arch}`, "") +
       field("Found", installed().map((p) => p.label).join(", ") || "No assistants", "") + field("Home", shortPath(env.home), "");
     if (tab !== name) return;
     page.innerHTML = html;
@@ -208,6 +210,10 @@ export function preferences(tab = "general") {
       catch { el.insertAdjacentHTML("afterend", '<p class="none">That file could not be read as a picture.</p>'); }
     });
     on("[data-range]", "input", (el) => { (s as any)[el.dataset.range] = +el.value; changed(); });
+    on("#check", "click", async (el) => {
+      el.textContent = "Checking…";
+      el.textContent = await checkForUpdates().catch(() => "Couldn't check. Try again");
+    });
     on("#resetkeys", "click", () => { s.keys = {}; changed(); show(name); });
     on("#export", "click", (el) => { navigator.clipboard.writeText(JSON.stringify(state.chats.filter((c) => c.messages.length), null, 1)); el.textContent = "Copied"; });
     on("#reimport", "click", async (el) => { const n = await importTerminalChats(); el.textContent = `Imported ${n}`; changed(); });

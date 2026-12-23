@@ -18,6 +18,12 @@ Needs Node 20+ and Rust.
 Pushing a `v*` tag makes `.github/workflows/desktop.yml` build all three installers and publish them as a release
 (run it by hand to build without publishing). The builds have no developer certificate, so macOS and Windows warn on first launch.
 
+## Releasing an update
+
+Push a new tag (`git tag v0.2.0 && git push origin v0.2.0`). The workflow builds it with that version number and
+installed apps offer it. Updates are signed: the public key is in `tauri.conf.json`, the private key in the
+repository secret `TAURI_SIGNING_PRIVATE_KEY`. Lose the private key and installed apps can no longer be updated.
+
 ## Keys (Cmd on macOS, Ctrl on Windows; rebind in Preferences)
 
 `N` new chat, `B` sidebar, `\` side panel, `J` terminal, `;` side chat, `K` model, `,` Preferences,

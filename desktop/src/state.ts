@@ -16,7 +16,7 @@ const DEFAULTS = {
   autoName: true, enterSends: true, showTools: true,
   termFontSize: 13, search: "https://duckduckgo.com/?q=", homepage: "",
   keys: {} as Record<string, string>, folded: {} as Record<string, boolean>,
-  sidebar: true, onboarded: false, bg: "none", bgColor: "#1f2a44", bgDim: 65, bgBlur: 0, glass: true, ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234", home: "",
+  sidebar: true, onboarded: false, autoUpdate: true,bg: "none", bgColor: "#1f2a44", bgDim: 65, bgBlur: 0, glass: true, ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234", home: "",
 };
 export type Settings = typeof DEFAULTS;
 

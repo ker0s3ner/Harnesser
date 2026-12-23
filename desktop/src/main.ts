@@ -10,6 +10,7 @@ import { closeMenus, contexts, dialog, Item, menuAt, openMenu } from "./menu";
 import * as side from "./panel";
 import { loadPicture } from "./background";
 import { onboarding } from "./onboarding";
+import { watchForUpdates } from "./updates";
 import { loadCatalog, modelPicker } from "./picker";
 import { refreshUsage } from "./usage";
 import { ACTIONS, applyLook, combo, comboOf, preferences, pretty } from "./prefs";
@@ -177,6 +178,7 @@ async function boot() {
   }, true);
 
   if (!state.settings.onboarded) onboarding();
+  watchForUpdates(() => state.settings.autoUpdate);
 
   // long enough to be seen, never a wait
   await new Promise((r) => setTimeout(r, Math.max(0, 900 - (performance.now() - started))));
