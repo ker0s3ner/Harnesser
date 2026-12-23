@@ -6,6 +6,24 @@ const store: Record<string, string> = {
   "desktop.json": JSON.stringify(desktop), "workspace.json": JSON.stringify(workspace), "tasks.json": JSON.stringify(tasks), "memory/facts.md": memory,
 };
 const NOTE = "This is the web demo, so nothing really runs. Download Harnesser to use it on your own computer.";
+const PATCH = `diff --git a/src/orders.ts b/src/orders.ts
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -8,4 +8,4 @@ export function upcoming(orders: Order[]) {
+   const open = orders.filter((o) => !o.collected);
+-  return open.sort((a, b) => a.pickup.toString().localeCompare(b.pickup.toString()));
++  return open.sort((a, b) => a.pickup.getTime() - b.pickup.getTime());
+ }
+ 
+diff --git a/src/orders.test.ts b/src/orders.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/orders.test.ts
+@@ -0,0 +1,3 @@
++test("sorts by date, not by text", () => {
++  expect(upcoming([tenth, second])).toEqual([second, tenth]);
++});
+`;
 const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 
 function list(path: string) {
@@ -23,7 +41,8 @@ const relative = (root: string) => Object.keys(files).filter((f) => f.startsWith
 function git(args: string[]) {
   const cwd = args[1], what = args.slice(4);
   if (what.includes("rev-parse")) return what.includes("--show-toplevel") ? cwd : "main\n";
-  if (what.includes("ls-files")) return relative(cwd).join("\n");
+  if (what.includes("ls-files")) return what.includes("--others") ? "" : relative(cwd).join("\n");
+  if (what.includes("--numstat")) return "1\t1\tsrc/order/form.ts\n";
   if (what.includes("status")) return " M src/order/form.ts\n";
   if (what.includes("diff")) return "@@ -1,3 +1,3 @@\n export function form(saved: Saved) {\n-  const order = { items: saved.items };\n+  const order = { items: saved.items, pickup: saved.pickup ?? nextOpening() };\n   return order;\n";
   return "";
@@ -59,7 +78,7 @@ export async function invoke<T = any>(command: string, args: any = {}): Promise<
       case "env_info": return { os: "macos", arch: "aarch64", home: HOME, scratch: `${HOME}/chat`, bins: ["claude", "codex", "gemini", "agy", "opencode", "ollama", "qwen", "git"] };
       case "store_read": if (args.name in store) return store[args.name]; throw "not there";
       case "store_write": store[args.name] = args.text; return;
-      case "app_version": return "0.4.1";
+      case "app_version": return "0.4.2";
       case "proc_capture":
         if (args.bin === "git") return git(args.args);
         if (args.bin === "codex") return args.args[0] === "debug" ? JSON.stringify({ models: [{ slug: "gpt-5.2-codex", display_name: "GPT-5.2 Codex" }, { slug: "gpt-5.2", display_name: "GPT-5.2" }] }) : "Logged in";
@@ -99,6 +118,8 @@ export async function invoke<T = any>(command: string, args: any = {}): Promise<
       case "tracker_items": case "import_scan": case "sim_list": case "provider_updates": return [];
       case "update_check": return null;
       case "voice_ready": return false;
+      case "git_snapshot": return { top: args.cwd, tree: String(Math.random()) };
+      case "git_changes": return PATCH;
       case "pick_folder": return `${HOME}/code/bakery-site`;
       case "browser_eval": return JSON.stringify("ok");
       case "save_image": return "/tmp/picture.png";

@@ -6,6 +6,7 @@ import { servers } from "./agent";
 import { ChatView, git, running } from "./chat";
 import { I } from "./icons";
 import { badge, Source } from "./sources";
+import { diffRows } from "./diff";
 import { esc, render } from "./md";
 import { confirmBox, contexts, Item, menuAt } from "./menu";
 import { Chat, env, newChat, shortPath, state, ui } from "./state";
@@ -291,8 +292,9 @@ function openChanges() {
       if (!d.open || pre.textContent) return;
       const text = c.fresh ? await invoke<string>("fs_read", { path: `${top}/${c.path}` }).then((s) => s.replace(/^/gm, "+")).catch(String)
         : await git(top, "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", c.path).catch(String);
-      pre.innerHTML = text.split("\n").slice(0, 1500).map((l) =>
-        `<span class="${l.startsWith("+") ? "plus" : l.startsWith("-") ? "minus" : l.startsWith("@@") ? "hunk" : ""}">${esc(l) || " "}</span>`).join("");
+      // git's headers go; a new file has none, so it gets a hunk of its own
+      const start = text.indexOf("\n@@");
+      pre.innerHTML = diffRows(c.fresh ? `@@ -0,0 +1 @@\n${text}` : start < 0 ? text : text.slice(start + 1).replace(/\n$/, ""));
     }));
   };
   t.focus = () => {};

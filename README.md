@@ -10,6 +10,7 @@ Qwen Code, Ollama and LM Studio, each with its own sign-in. No API keys to paste
 ## What it does
 
 - **One place for every assistant.** Chats are filed by project and run in its folder. Switch models mid-conversation.
+- **Shows its work.** Each reply is one message, with the files it changed and their diffs underneath.
 - **Keeps going.** Queue messages while a reply runs. When a plan runs out, the work moves to another assistant or a
   local model, or waits for the reset.
 - **Usage in view.** Cost and tokens from your own logs, what is left of each plan, and saved Codex resets.

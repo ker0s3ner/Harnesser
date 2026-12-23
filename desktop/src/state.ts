@@ -1,8 +1,10 @@
 import { invoke, uid } from "./api";
+import { FileChange } from "./diff";
 import { recall } from "./memory";
 import { PROVIDERS, Todo } from "./providers";
 
-export type Msg = { role: "user" | "assistant" | "tool" | "error" | "shell" | "note"; text: string; provider?: string; model?: string; at?: number; images?: string[] };
+export type Msg = { role: "user" | "assistant" | "tool" | "error" | "shell" | "note"; text: string; provider?: string; model?: string; at?: number; images?: string[];
+  took?: number; changes?: FileChange[] }; // on the user's message: how its reply went
 export type Kind = "chat" | "code";
 export type Chat = {
   kind: Kind; id: string; title: string; provider: string; model: string; effort: string; cwd: string; node: string;
@@ -18,7 +20,7 @@ const DEFAULTS = {
   provider: "claude", disabled: [] as string[], models: {} as Record<string, string>,
   mode: "code" as "code" | "chat", yolo: false, memory: true, instructions: "",
   autoName: true, enterSends: true, showTools: true,
-  handoff: true, resumeQueue: true, resetNotice: true, readNews: [] as string[], localFallback: false, localModel: "", localContext: 16384, memoryGenerate: false, settleDays: 3,
+  handoff: true, resumeQueue: true, fast: false, favorites: [] as string[], resetNotice: true, readNews: [] as string[], localFallback: false, localModel: "", localContext: 16384, memoryGenerate: false, settleDays: 3,
   termFontSize: 13, search: "https://duckduckgo.com/?q=", homepage: "",
   keys: {} as Record<string, string>, folded: {} as Record<string, boolean>,
   sidebar: true, onboarded: false, autoUpdate: true,

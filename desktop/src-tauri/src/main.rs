@@ -4,6 +4,7 @@
 
 mod agent;
 mod browser;
+mod changes;
 mod codex;
 mod news;
 mod procs;
@@ -37,7 +38,7 @@ fn main() {
             sim::sim_list, sim::sim_boot, sim::sim_shot, sim::sim_action,
             store::store_read, store::store_write, store::memory_append, store::chat_log,
             store::import_scan, store::save_image, store::fs_list, store::fs_read, store::codex_limits,
-            usage::usage_scan, usage::usage_prices, codex::codex_account, codex::codex_reset, news::news,
+            usage::usage_scan, usage::usage_prices, codex::codex_account, codex::codex_reset, news::news, changes::git_snapshot, changes::git_changes,
             trackers::tracker_save, trackers::tracker_forget, trackers::tracker_status, trackers::tracker_items,
             tools::pick_folder, tools::notify, tools::gh_list, tools::gh_mine,
             voice::voice_ready, voice::voice_download, voice::voice_transcribe, models::hf_search, models::hf_files, tools::provider_updates, tools::provider_update,

@@ -264,7 +264,7 @@ code { font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-siz
 .spent { filter:grayscale(1); opacity:.42; } .opt.off { cursor:default; } .opt.off:hover { background:none; }
 .model .buddy { width:15px; height:13px; }
 .model.spent { opacity:.45; filter:grayscale(1); }
-.thinking .buddy { width:24px; height:20px; animation:hop .9s var(--ease) infinite; }
+.thinking .buddy { width:27px; height:22px; animation:hop .9s var(--ease) infinite; }
 @keyframes hop { 40% { transform:translateY(-4px); } }
 
 /* ---- the cat: every so often it hops onto the new-chat box, walks across and hops off */
@@ -659,9 +659,7 @@ button.fchip.skill { color:#b57edc; } button.fchip.skill:hover { color:#cfa0ee; 
 .ficon { display:inline-block; width:13px; height:13px; margin-right:4px; vertical-align:-2px; } i.ficon { border-radius:3px; text-align:center; font:700 7px/13px ui-monospace, monospace; font-style:normal; color:#fff; }
 .chipcard { padding:10px 12px; gap:5px; pointer-events:none; } .chipcard small { display:block; line-height:1.45; overflow-wrap:anywhere; }
 
-/* who is out in which season: the robot stays away from the wet, the fox from the heat */
-body[data-season="autumn"] .cat[data-who="codex"], body[data-season="winter"] .cat[data-who="codex"], body[data-season="summer"] .cat[data-who="claude"] { display:none !important; }
-/* and in the snow, some of them stop to play */
+/* the seasons: in the snow, some of the bots stop to play */
 body[data-season="winter"] .chat.fresh .cat:is([data-who="claude"], [data-who="opencode"], [data-who="ollama"], [data-who=""]) { animation-name:play-across; animation-duration:19s; }
 body[data-season="winter"] .chat.fresh .cat:is([data-who="claude"], [data-who="opencode"], [data-who="ollama"], [data-who=""]) i { animation-name:play-roll; animation-duration:19s; }
 body[data-season="winter"] .chat.fresh .cat:is([data-who="claude"], [data-who="opencode"], [data-who="ollama"], [data-who=""])::after { content:""; position:absolute; left:50%; bottom:2px; width:4px; height:4px; border-radius:50%; background:#fff; opacity:0; animation:puffs 19s linear 1.2s infinite; }
@@ -787,3 +785,58 @@ body:not(.has-mail) .gifts .envelope { opacity:.55; }
 .letters article img { float:right; width:28px; }
 .letters h3 { margin:0 0 8px; } .letters h3 em { font-style:normal; font-size:10.5px; color:var(--accent); }
 .letters p { white-space:pre-wrap; line-height:1.55; margin:0 0 10px; }
+
+/* one block per reply: what it did on top, what changed underneath */
+.work { color:var(--dim); font-size:var(--ui); margin:0 0 12px; padding-bottom:8px; border-bottom:1px solid var(--line); }
+.work summary { cursor:pointer; list-style:none; } .work summary::after { content:" ›"; color:var(--faint); } .work[open] summary::after { content:" ⌄"; }
+.work summary:hover { color:var(--text); }
+.work > div { margin:3px 0 0 2px; padding-left:12px; border-left:1px solid var(--line2); font:12px ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow-wrap:anywhere; }
+.msg.ai .msg.error, .msg.ai .msg.note { margin:10px 0; }
+.changed { margin:14px 0 4px; border:1px solid var(--line); border-radius:12px; overflow:hidden; font-size:var(--ui); }
+.changed header { display:flex; align-items:center; gap:10px; padding:9px 14px; border-bottom:1px solid var(--line); }
+.changed header button { color:var(--dim); margin-left:4px; }
+b.plus { color:#3fb968; font-weight:500; } b.minus { color:#e5675f; font-weight:500; }
+.changed summary { display:flex; align-items:center; gap:9px; padding:6px 14px; cursor:pointer; list-style:none; }
+.changed summary:hover { background:var(--hover); }
+.changed summary::-webkit-details-marker { display:none; }
+.changed summary > span:not(.ficon) { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.changed summary .ficon, .changed summary > svg, .changed summary > img { width:14px; height:14px; flex:none; }
+.changed em { font-style:normal; font-size:11.5px; color:#3fb968; } .changed em.D { color:#e5675f; } .changed em.R { color:var(--faint); }
+.changed summary small { font-size:11.5px; }
+.changed u { display:flex; width:64px; height:4px; justify-content:flex-end; text-decoration:none; }
+.changed u i { background:#3fb968; } .changed u s { background:#e5675f; }
+.changed .rest > summary { color:var(--dim); padding-left:37px; }
+.diff { overflow:auto; max-height:420px; border-top:1px solid var(--line); border-bottom:1px solid var(--line); font:12px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; background:var(--sidebar); }
+.diff > div { min-width:max-content; }
+.diff > div > div { display:flex; white-space:pre; }
+.diff i { width:46px; flex:none; padding-right:10px; text-align:right; font-style:normal; color:var(--faint); user-select:none; }
+.diff span { padding-right:14px; }
+.diff .plus { background:#2ea04326; box-shadow:inset 3px 0 #3fb968; } .diff .minus { background:#f8514922; box-shadow:inset 3px 0 #e5675f; }
+.diff .hunk { color:var(--faint); background:var(--hover); }
+
+/* the model menu */
+.dialog.picker { display:grid; grid-template-columns:48px minmax(0, 1fr) auto; grid-template-rows:minmax(0, 1fr) auto; padding:0; gap:0; width:min(580px, 94vw); height:min(400px, 70vh); }
+.anchored .picker { width:min(580px, 94vw); }
+.picker nav { display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 0; border-right:1px solid var(--line); overflow:hidden auto; }
+.picker nav button { width:34px; height:34px; flex:none; justify-content:center; padding:0; position:relative; color:var(--dim); }
+.picker nav button.on { background:var(--sel); } .picker nav button.on::after { content:""; position:absolute; right:-7px; top:8px; bottom:8px; width:3px; border-radius:2px; background:#4f8df7; }
+.picker nav .logo, .picker nav svg { width:18px; height:18px; } .picker nav > span { flex:1; }
+.picker .middle { display:flex; flex-direction:column; min-height:0; padding:4px 6px; }
+.picker .middle label { display:flex; align-items:center; gap:8px; padding:0 8px; border-bottom:1px solid var(--line); color:var(--faint); }
+.picker .middle label svg { width:15px; height:15px; }
+.picker .middle input { flex:1; border:0; background:none; box-shadow:none; padding:10px 0; font-size:var(--fs); }
+.picker .middle .list { flex:1; min-height:0; max-height:none; overflow:auto; padding-top:4px; }
+.picker kbd { font:11px var(--mono-font, ui-monospace, monospace); color:var(--faint); background:var(--hover); border-radius:5px; padding:2px 5px; }
+.picker .star { padding:2px; opacity:0; color:var(--faint); } .picker .star svg { width:13px; height:13px; }
+.picker .opt:hover .star, .picker .star.on { opacity:1; } .picker .star.on { color:#e8b23a; } .picker .star.on svg { fill:currentColor; }
+.picker .more { color:var(--dim); margin-left:6px; }
+.picker aside { width:184px; display:flex; flex-direction:column; gap:1px; padding:6px; border-left:1px solid var(--line); overflow:auto; }
+.picker aside header { display:flex; flex-direction:column; padding:6px 8px 8px; border-bottom:1px solid var(--line); margin-bottom:4px; color:var(--dim); }
+.picker aside header small { color:var(--faint); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.picker aside button { justify-content:space-between; flex:none; padding:6px 8px; } .picker aside button.on { background:var(--sel); }
+.picker aside[hidden] { display:none; }
+.picker footer { grid-column:1 / -1; display:flex; align-items:center; gap:8px; padding:6px 10px; border-top:1px solid var(--line); margin:0; }
+.picker footer[hidden] { display:none; } .picker footer > span { flex:1; }
+.picker footer > button { gap:6px; color:var(--dim); } .picker footer > button svg { width:14px; height:14px; } .picker footer > button.full { color:var(--accent); }
+.model em { font-style:normal; color:var(--faint); margin-left:2px; }
+.composer[data-effort]:not([data-effort=""]):not([data-effort="low"]) .model em[data-level] { color:color-mix(in srgb, var(--level) 75%, var(--dim)); }

@@ -17,6 +17,9 @@ and background tasks; an activity panel; Preferences; custom right-click menus.
 - **Attaching:** `@` adds a model or a file, `/` runs a command, `$` adds a skill. A mentioned model is run by the one
   you're talking to, from its shell, so CLIs need Bypass for that. Logos are credited in `src/logos/CREDITS.md`.
 
+- **Diffs:** in a git folder, each reply ends with the files it changed (`src-tauri/src/changes.rs` notes the folder
+  before and after with a temporary index). Edits you or another chat make meanwhile are counted too.
+- **Models:** ⌘1–9 picks a row, stars keep favourites. Fast mode is offered for Codex.
 - **Queue:** messages sent during a reply wait and go out in order. A message that hit a limit can be sent again when
   it resets (Usage → Limits).
 - **Resets:** Codex limits and saved resets are read from `codex app-server`; using one asks first. Claude's resets can

@@ -35,6 +35,7 @@ export type Turn = {
   oneShot?: boolean; // a throwaway request (chat titles): no tools, nothing kept
   host?: Host; // set in coding chats: local models then work as agents
   context?: number; // tokens a local model is given
+  fast?: boolean; // the quicker, costlier tier, where there is one
 };
 
 export type Provider = {
@@ -137,6 +138,7 @@ const codex: Provider = {
     const args = ["exec", ...(t.session ? ["resume"] : []), "--json", "--skip-git-repo-check"];
     if (t.model) args.push("-m", t.model);
     if (t.effort) args.push("-c", `model_reasoning_effort="${t.effort}"`);
+    if (t.fast) args.push("-c", 'service_tier="fast"');
     args.push(...(t.yolo ? ["--dangerously-bypass-approvals-and-sandbox"] : ["-c", `sandbox_mode="${t.oneShot ? "read-only" : "workspace-write"}"`]));
     for (const i of t.images) args.push("-i", i.path);
     if (t.images.length) args.push("--");
