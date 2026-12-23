@@ -6,6 +6,7 @@ import { esc, render } from "./md";
 import { contexts, Item, menuAt } from "./menu";
 import { chart } from "./chart";
 import { dictate } from "./voice";
+import { chipCards, chips, loadSkills } from "./chips";
 import { cite, hoverCards, Source } from "./sources";
 import { Ev, PROVIDERS, Turn } from "./providers";
 import { buddy, walker, walkerFrames } from "./buddies";
@@ -30,7 +31,8 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
 const GUIDE = [
   "You are answering inside Harnesser, a desktop app that renders Markdown, LaTeX ($inline$ and $$display$$) and native charts.",
   "For a graph or chart, do not generate image files. Write a fenced block tagged chart containing only JSON:",
-  '{"type":"line" or "bar","title":"...","x":[labels or numbers],"series":[{"name":"...","data":[numbers, one per x]}]} (at most 4 series, one shared y axis).',
+  '{"type":"line", "bar" or "scatter","title":"...","xLabel":"...","yLabel":"... (unit)","x":[labels or numbers],"series":[{"name":"...","data":[numbers, one per x],"labels":["name of a notable point or empty"]}],"log":false,"trend":false,"source":"where the data is from"}',
+  "At most 4 series and one shared y axis. Always name both axes. Use log for values spanning many orders of magnitude, trend for a fitted line, and label only a few notable points.",
   "When you use facts from the web, cite each one right after its sentence as a Markdown link [Site name](https://...), using only addresses you actually opened or found.",
   "To illustrate, you may embed ![description](https://upload.wikimedia.org/...) images, only with addresses you actually found.",
 ].join("\n");
@@ -104,6 +106,12 @@ export class ChatView {
         ui.sources(JSON.parse(sources.dataset.list!) as Source[], [...msg.querySelectorAll<HTMLImageElement>("img[src]")].map((i) => ({ src: i.src, alt: i.alt })));
         return;
       }
+      const file = t.closest<HTMLElement>(".fchip[data-file]")?.dataset.file;
+      if (file) {
+        const full = /^(\/|[A-Za-z]:)/.test(file) ? file : file.startsWith("~/") ? env.home + file.slice(1) : `${this.chat.cwd.replace(/\/$/, "")}/${file}`;
+        ui.file(full);
+        return;
+      }
       const link = t.closest("a");
       if (link) { e.preventDefault(); if (/^https?:/.test(link.href)) ui.browser(link.href); return; }
       const pre = t.closest(".code")?.querySelector("code");
@@ -116,6 +124,8 @@ export class ChatView {
     });
     contexts.set(this.log, (t) => this.menu(t));
     hoverCards(this.log, (url) => ui.browser(url));
+    chipCards(this.log);
+    void loadSkills().then(() => this.draw());
     views.add(this);
     this.draw();
     this.refreshBranch();
@@ -251,6 +261,7 @@ export class ChatView {
       b.textContent = `Show picture from ${new URL(img.dataset.src).hostname}`;
       img.replaceWith(b);
     });
+    this.log.querySelectorAll<HTMLElement>(".msg.ai, .msg.user > div").forEach(chips);
     this.log.querySelectorAll<HTMLElement>(".msg.ai").forEach((msg) => {
       const list = cite(msg);
       if (!list.length) return;

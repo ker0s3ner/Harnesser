@@ -154,7 +154,7 @@ async function boot() {
   document.body.classList.add(env.os);
   status("Finding assistants");
   Object.assign(ui, { show, refresh, active: () => view.chat.id, modelPicker: (chat: Chat, anchor?: Element) => modelPicker(chat, anchor ?? document.querySelector(".dock .model"), () => { redraw(chat.id); refresh(); }), prefs: (tab?: string) => preferences(tab), browser: side.openBrowser,
-                      preview: side.openPreview, sources: side.openSources, terminal: side.openTerminal });
+                      preview: side.openPreview, sources: side.openSources, file: side.openFile, terminal: side.openTerminal });
   shell();
   side.setup(current, (a) => pretty(combo(a)));
   setupSidebar(() => view?.chat.id ?? "", removeChat);

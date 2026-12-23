@@ -282,9 +282,16 @@ function openChanges() {
 /* --------------------------------------------------------------------- files */
 type Entry = { name: string; dir: boolean; size: number };
 
-function openFiles() {
+/** Shows one file in the Files tab. */
+export function openFile(file: string) {
+  let t = panel.tabs.find((x) => x.kind === "files");
+  if (!t) openFiles(file);
+  else { if (!panel.open) toggle(true); select(t); (t.el as any).read(file); }
+}
+
+function openFiles(first = "") {
   const t = add("files", "Files");
-  let path = current().cwd;
+  let path = first ? first.replace(/[/\\][^/\\]*$/, "") : current().cwd;
   const list = async () => {
     let entries: Entry[];
     try { entries = await invoke<Entry[]>("fs_list", { path }); } catch (e) { t.el.innerHTML = `<div class="hint">${esc(String(e))}</div>`; return; }
@@ -310,7 +317,8 @@ function openFiles() {
     t.el.querySelector(".bar button")!.addEventListener("click", list);
     t.el.querySelectorAll("a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); if (/^https?:/.test(a.href)) ui.browser(a.href); }));
   };
-  list();
+  (t.el as any).read = read;
+  if (first) read(first); else list();
 }
 
 /* --------------------------------------------------------------------- tasks */

@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS = () => structuredClone(DEFAULTS) as Settings;
 export const ui = {} as {
   active(): string;
   show(chat: Chat): void; refresh(): void; modelPicker(chat: Chat, anchor?: Element): void; prefs(tab?: string): void;
-  browser(url?: string): void; preview(html: string): void; sources(list: { url: string; title: string; site: string }[], images: { src: string; alt: string }[]): void; terminal(cwd: string, command?: string): void;
+  browser(url?: string): void; preview(html: string): void; file(path: string): void; sources(list: { url: string; title: string; site: string }[], images: { src: string; alt: string }[]): void; terminal(cwd: string, command?: string): void;
 };
 
 export const installed = () => Object.values(PROVIDERS).filter((p) => env.bins.includes(p.bin));

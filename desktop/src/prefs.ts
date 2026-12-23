@@ -57,7 +57,7 @@ const GROUPS: [string, [string, string, string][]][] = [
   ["", [["general", "General", "gear"], ["appearance", "Appearance", "eye"], ["chat", "Chat", "chat"], ["shortcuts", "Keybindings", "tasks"]]],
   ["Agents", [["providers", "Providers", "shield"], ["models", "Models", "file"], ["voice", "Voice", "mic"], ["memory", "Memory", "memory"], ["rules", "Rules", "note"], ["permissions", "Permissions", "shield"], ["terminal", "Terminal", "terminal"], ["browser", "Browser", "globe"]]],
   ["Code", [["projects", "Projects", "folder"], ["source", "Source control", "branch"]]],
-  ["", [["data", "Maintenance", "retry"], ["about", "About", "note"], ["archive", "Archive", "file"]]],
+  ["App", [["data", "Maintenance", "retry"], ["about", "About", "note"], ["archive", "Archive", "file"]]],
 ];
 const TABS = GROUPS.flatMap(([, tabs]) => tabs);
 const FONTS = ["Helvetica Neue", "Avenir Next", "Verdana", "Georgia", "Segoe UI"], MONOS = ["SF Mono", "Menlo", "Monaco", "Courier New", "Consolas"];
