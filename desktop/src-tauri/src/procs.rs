@@ -161,6 +161,10 @@ pub async fn proc_start(app: AppHandle, id: String, bin: String, args: Vec<Strin
     c.args(args).current_dir(workdir(&cwd));
     if bin == "claude" {
         c.env("CLAUDE_CODE_ENABLE_TASKS", "0"); // one TodoWrite call carries the whole list
+        // builds and test runs can take far longer than Claude Code's own 2 and 10 minute limits
+        for (name, ms) in [("BASH_DEFAULT_TIMEOUT_MS", "600000"), ("BASH_MAX_TIMEOUT_MS", "7200000")] {
+            if std::env::var_os(name).is_none() { c.env(name, ms); }
+        }
     }
     if bin == "qwen" {
         // Qwen Code insists on a key even when it talks to a local Ollama, which ignores it.

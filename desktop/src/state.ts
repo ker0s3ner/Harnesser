@@ -18,7 +18,7 @@ const DEFAULTS = {
   provider: "claude", disabled: [] as string[], models: {} as Record<string, string>,
   mode: "code" as "code" | "chat", yolo: false, memory: true, instructions: "",
   autoName: true, enterSends: true, showTools: true,
-  handoff: true, localFallback: false, localModel: "", localContext: 16384, memoryGenerate: false, settleDays: 3,
+  handoff: true, resumeQueue: true, resetNotice: true, readNews: [] as string[], localFallback: false, localModel: "", localContext: 16384, memoryGenerate: false, settleDays: 3,
   termFontSize: 13, search: "https://duckduckgo.com/?q=", homepage: "",
   keys: {} as Record<string, string>, folded: {} as Record<string, boolean>,
   sidebar: true, onboarded: false, autoUpdate: true,

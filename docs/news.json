@@ -1,0 +1,17 @@
+[
+  {
+    "id": "holidays-2026",
+    "from": "2026-12-21",
+    "until": "2026-12-24",
+    "title": "A holiday reset from Claude",
+    "body": "Happy holidays!\n\nAnthropic is giving paid Claude plans double usage until January 3, and most subscribers also get one free reset of their 5-hour and weekly limits.\n\nThe reset expires on December 24 at 11:59pm Pacific time. Harnesser can't use it for you: open Claude, go to Settings, then Usage.\n\nNot every plan or account qualifies, so check the details.",
+    "link": { "label": "Read the details", "url": "https://support.claude.com/en/articles/19096155-holiday-2026-usage-promotion" }
+  },
+  {
+    "id": "release-0.4.1",
+    "from": "2026-12-23",
+    "until": "2027-02-01",
+    "title": "New in Harnesser 0.4.1",
+    "body": "You can keep typing while a reply is running: messages wait in a queue and go out in order.\n\nIf a plan runs out, the queue can wait for it to reset. Usage → Limits shows when that is, and lets you use saved Codex resets.\n\nLong builds and test runs are no longer cut off after a few minutes."
+  }
+]

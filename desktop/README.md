@@ -17,6 +17,15 @@ and background tasks; an activity panel; Preferences; custom right-click menus.
 - **Attaching:** `@` adds a model or a file, `/` runs a command, `$` adds a skill. A mentioned model is run by the one
   you're talking to, from its shell, so CLIs need Bypass for that. Logos are credited in `src/logos/CREDITS.md`.
 
+- **Queue:** messages sent during a reply wait and go out in order. A message that hit a limit can be sent again when
+  it resets (Usage → Limits).
+- **Resets:** Codex limits and saved resets are read from `codex app-server`; using one asks first. Claude's resets can
+  only be used on claude.ai.
+- **Letters:** the envelope (and in winter the snowman) shows `docs/news.json` from the website, so news can go out
+  without an app update. Drawings are Twemoji, credited in `public/gift/CREDITS.md`.
+- **Long commands:** Claude Code's shell limit is raised to two hours, and the local agent waits up to an hour.
+  Anything an assistant leaves in the background stops when its reply ends.
+
 ## Run and build
 
 Needs Node 20+ and Rust.
@@ -31,7 +40,9 @@ Pushing a `v*` tag makes `.github/workflows/desktop.yml` build all three install
 
 ## Releasing an update
 
-Push a new tag (`git tag v0.2.0 && git push origin v0.2.0`). The workflow builds it with that version number and
+Set the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, run `npm run demo` to refresh
+the website's clickable demo (`../docs/demo`, built from the real interface with `demo/`), commit, and push a new tag
+(`git tag v0.5.0 && git push origin v0.5.0`). The workflow builds it with that version number and
 installed apps offer it. Updates are signed: the public key is in `tauri.conf.json`, the private key in the
 repository secret `TAURI_SIGNING_PRIVATE_KEY`. Lose the private key and installed apps can no longer be updated.
 

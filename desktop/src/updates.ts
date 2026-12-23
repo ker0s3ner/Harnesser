@@ -1,4 +1,5 @@
 // Updates for Harnesser itself (from GitHub releases) and for the assistant tools it runs.
+import { asset } from "./asset";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "./api";
 import { logo } from "./logo";
@@ -37,7 +38,7 @@ export function showUpdates() {
     ...(app ? [{ key: "app", name: "Harnesser", from: "", to: app.version }] : [])];
   const d = dialog(`<header><h2>${title()}?</h2></header>
     <table><tr><th></th><th>Installed</th><th>New</th></tr>${rows.map((r) =>
-      `<tr data-row="${r.key}"><td>${r.key === "app" ? '<img src="/mark.png" alt="">' : logo(r.key)}${esc(r.name)}</td><td>${esc(r.from)}</td><td>${esc(r.to)}</td></tr>`).join("")}</table>
+      `<tr data-row="${r.key}"><td>${r.key === "app" ? '<img src="${asset("mark.png")}" alt="">' : logo(r.key)}${esc(r.name)}</td><td>${esc(r.from)}</td><td>${esc(r.to)}</td></tr>`).join("")}</table>
     <p class="none">${app ? "Harnesser restarts afterwards, which stops anything still running." : "Chats already running keep the old version."}</p>
     <footer><span></span><button data-close>Cancel</button><button class="primary" data-go>Update</button></footer>`, "sheet-dialog");
   d.el.querySelector("[data-close]")!.addEventListener("click", d.close);

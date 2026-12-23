@@ -5,8 +5,10 @@ import { I } from "./icons";
 import { esc } from "./md";
 import { dialog, menuAt } from "./menu";
 import { PROVIDERS } from "./providers";
-import { installed, save, state } from "./state";
-import { refreshUsage, windows } from "./usage";
+import { installed, save, state, ui } from "./state";
+import { refreshUsage, resets, until, useReset, windows } from "./usage";
+import { confirmBox } from "./menu";
+import { checkResets } from "./resets";
 
 type Row = { hour: number; provider: string; model: string; session: number; input: number; read: number; write: number; write_long: number; output: number; thinking: number };
 export type Price = { model: string; as: string; input: number; output: number; read: number | null; write: number | null };
@@ -88,8 +90,22 @@ export async function usagePage() {
           <div class="gauge"><u style="width:${free}%;background:${p.color}"></u>${pace === null ? "" : `<i style="left:${pace}%" title="Even pace"></i>`}${reset > 0 ? `<em>↻ ${left(reset)}</em>` : ""}</div></div>`;
       }).join("");
       const none = p.key === "claude" ? "Appears after Claude's next reply." : "This tool doesn't report its limits.";
-      return `<h3>${logo(p.key)} ${esc(p.label)}</h3>${found || `<p class="none">${none}</p>`}`;
-    }).join("") || '<p class="none">No assistants with limits.</p>'}</div>`;
+      return `<h3>${logo(p.key)} ${esc(p.label)}</h3>${found || `<p class="none">${none}</p>`}${saved(p.key)}`;
+    }).join("") || '<p class="none">No assistants with limits.</p>'}
+      <h3>When a limit resets</h3>
+      ${([["resetNotice", "Tell me"], ["resumeQueue", "Send the message that ran out, and what was queued after it"]] as const).map(([key, text]) =>
+        `<label class="check"><input type="checkbox" data-opt="${key}" ${state.settings[key] ? "checked" : ""}>${text}</label>`).join("")}</div>`;
+  };
+
+  /** Resets you can spend. Codex can be asked; Claude's are used on its own website. */
+  const saved = (key: string) => {
+    if (key === "claude") return `<div class="resets"><span>Claude resets are used on claude.ai, under Settings → Usage.</span><button data-claude>Open</button></div>`;
+    if (key !== "codex") return "";
+    if (!resets.count) return `<div class="resets"><span>No saved resets.</span></div>`;
+    const expires = (at: number | null) => (at ? ` · expires in ${until(at)}` : "");
+    const list = resets.list.length ? resets.list : [{ id: "", title: null, description: null, expiresAt: null }];
+    return `<div class="resets"><span><b>${resets.count}</b> saved reset${resets.count > 1 ? "s" : ""}</span></div>` +
+      list.map((r) => `<div class="resets"><span>${esc(r.title ?? "Limit reset")}${expires(r.expiresAt)}</span><button data-use="${esc(r.id)}">Use</button></div>`).join("");
   };
 
   const report = () => {
@@ -168,10 +184,16 @@ export async function usagePage() {
     area.addEventListener("mouseleave", () => { tip.hidden = cross.hidden = true; });
   };
 
+  d.el.addEventListener("change", (e) => {
+    const t = e.target as HTMLInputElement, key = t.dataset.opt as "resetNotice" | "resumeQueue" | undefined;
+    if (key) { state.settings[key] = t.checked; save(); }
+  });
   d.el.addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("button");
     if (!b) return;
     if ("close" in b.dataset) return d.close();
+    if ("claude" in b.dataset) { d.close(); return ui.browser("https://claude.ai/settings/usage"); }
+    if ("use" in b.dataset) return void spend(b.dataset.use || null).then(draw);
     if ("reload" in b.dataset) return void load();
     if ("prices" in b.dataset) return prices(draw);
     if ("providers" in b.dataset) {
@@ -212,4 +234,16 @@ function prices(done: () => void) {
     if ("save" in b.dataset) { state.settings.prices = list.filter((p) => p.model).map((p) => ({ ...p, input: p.input ?? 0, output: p.output ?? 0 })); save(); d.close(); done(); }
   });
   draw();
+}
+
+export async function spend(credit: string | null) {
+  if (!(await confirmBox("Use a saved reset?", "This spends one Codex reset and cannot be undone.", "Use reset"))) return;
+  const said = await useReset(credit).catch((e) => String(e));
+  checkResets();
+  tell("Codex", said);
+}
+
+function tell(title: string, text: string) {
+  const d = dialog(`<h3>${esc(title)}</h3><p class="none">${esc(text)}</p><div class="row end"><button class="primary" data-ok>OK</button></div>`, "small");
+  d.el.querySelector("[data-ok]")!.addEventListener("click", d.close);
 }

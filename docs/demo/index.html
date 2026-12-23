@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Harnesser</title>
+  <style>
+    html { background: #19181d; }
+    @media (prefers-color-scheme: light) { html { background: #ffffff; } }
+    #splash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+      background: inherit; background-color: #19181d; color: #8f8c88; font: 13px -apple-system, "Segoe UI", system-ui, sans-serif; transition: opacity .35s; }
+    @media (prefers-color-scheme: light) { #splash { background-color: #ffffff; } }
+    #splash.gone { opacity: 0; pointer-events: none; }
+    #splash .mark { width: 84px; height: 84px; padding: 18px; border-radius: 22px; background: linear-gradient(#da7450, #9e422d); box-shadow: 0 10px 30px #c65f4155; animation: breathe 1.6s ease-in-out infinite; }
+    #splash .bar { width: 150px; height: 3px; border-radius: 2px; background: #88888830; overflow: hidden; }
+    #splash .bar::after { content: ""; display: block; width: 40%; height: 100%; background: #c65f41; animation: slide 1.1s ease-in-out infinite; }
+    @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+    @keyframes breathe { 50% { transform: scale(.93); opacity: .75; } }
+    @media (prefers-reduced-motion: reduce) { #splash .mark, #splash .bar::after { animation: none; } }
+  </style>
+  <script type="module" crossorigin src="./assets/index-Bivu5MW6.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CYhq9FLJ.css">
+</head>
+<body>
+  <div id="splash" data-tauri-drag-region><img class="mark" src="./mark.png" alt=""><div class="bar"></div><p>Starting</p></div>
+  <div id="app"></div>
+</body>
+</html>

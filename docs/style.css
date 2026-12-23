@@ -40,10 +40,8 @@ section { margin:0 0 90px; scroll-margin-top:20px; }
 .stroll .pet { position:absolute; bottom:4px; animation:across 16s linear infinite; }
 @keyframes across { from { left:-70px; } to { left:100%; } }
 
-.shot { margin:0; }
-.shot img { width:100%; height:auto; border:2px solid var(--ink); border-radius:14px; box-shadow:6px 7px 0 #2b262233; }
-.shot figcaption { padding-top:12px; text-align:center; color:var(--soft); }
-.pair { display:grid; grid-template-columns:1fr 1fr; gap:28px; margin-top:28px; }
+.demo { --scale:.89; height:calc(760px * var(--scale) + 4px); border:2px solid var(--ink); border-radius:14px; overflow:hidden; box-shadow:6px 7px 0 #2b262233; background:#19181d; }
+.demo iframe { display:block; border:0; width:1200px; height:760px; transform:scale(var(--scale)); transform-origin:0 0; }
 
 .notes { display:grid; grid-template-columns:repeat(4, 1fr); gap:22px; }
 .note { padding:22px 20px; background:#fff1a8; box-shadow:0 10px 18px -8px #00000040; transform:rotate(var(--tilt)); font-size:15px; }
@@ -68,7 +66,6 @@ footer { max-width:700px; margin:0 auto; padding:30px 24px 50px; text-align:cent
   .pitch { grid-column:1 / -1; grid-row:1; margin-bottom:18px; }
   .one { grid-area:2 / 1; } .two { grid-area:2 / 2; } .three { grid-area:3 / 2; } .four { grid-area:3 / 1; }
   .notes { grid-template-columns:1fr 1fr; }
-  .pair { grid-template-columns:1fr; }
   .downloads { grid-template-columns:1fr; }
 }
 @media (max-width:520px) { .notes { grid-template-columns:1fr; } nav { gap:16px; font-size:15px; } }

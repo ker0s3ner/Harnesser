@@ -1,4 +1,5 @@
 // First run: assistants, a first project, the look, and what to remember. Every step can be skipped.
+import { asset } from "./asset";
 import { invoke } from "./api";
 import { buddy, walker } from "./buddies";
 import { I } from "./icons";
@@ -114,7 +115,7 @@ export function onboarding() {
     el.querySelector<HTMLElement>('[data-nav="back"]')!.hidden = !step;
     el.querySelector('[data-nav="next"]')!.textContent = step === 0 ? "Get started" : step === STEPS.length - 1 ? "Finish" : "Continue";
     page.scrollTop = 0;
-    if (name === "welcome") page.innerHTML = `<div class="mark"><img src="/mark.png" alt=""></div><h1>Welcome to Harnesser</h1>
+    if (name === "welcome") page.innerHTML = `<div class="mark"><img src="${asset("mark.png")}" alt=""></div><h1>Welcome to Harnesser</h1>
       <p>One home for the coding assistants you already use${usable().length ? `, starting with ${usable().slice(0, 3).map((p) => p.label).join(", ")}` : ""}.</p>
       <ul><li>${I.plus}<span>Chats filed by project, each in its own folder</span></li><li>${I.folder}<span>A terminal, browser, files and changes beside the chat</span></li><li>${I.shield}<span>Your own sign-ins, and you decide what they may do</span></li></ul>`;
     if (name === "assistants") assistants();

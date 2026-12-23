@@ -258,7 +258,7 @@ code { font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-siz
 .picker .list { flex:1; min-height:0; height:auto; max-height:52vh; }
 .picker h4 { display:flex; justify-content:space-between; gap:8px; margin:10px 10px 3px; } .picker h4 small { font-weight:400; }
 .opt { min-height:34px; border:1px solid transparent; }
-.opt span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.opt span:not(.logo) { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .opt em { font-style:normal; color:var(--faint); font-size:12px; } .opt .tick { color:var(--accent); font-weight:500; }
 .opt.current { border-color:var(--line2); } .opt.current::after { content:none; }
 .spent { filter:grayscale(1); opacity:.42; } .opt.off { cursor:default; } .opt.off:hover { background:none; }
@@ -757,3 +757,33 @@ body[data-season="winter"] #conversation .dock { padding-top:12px; }
 .mentions button.sel { background:var(--sel); }
 .mentions button b { font-weight:500; flex:none; } .mentions small { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--faint); font-size:12px; }
 .mentions .ficon { flex:none; }
+
+/* queued messages */
+.queue { margin:0 8px 6px; padding:6px 6px 6px 12px; background:var(--card); border:1px solid var(--line); border-radius:12px; font-size:12.5px; max-height:30vh; overflow:auto; animation:rise .18s var(--ease); }
+.queue header { display:flex; gap:8px; padding:2px 0 4px; } .queue header small { color:var(--faint); }
+.queue > div { display:flex; align-items:center; gap:2px; border-top:1px solid var(--line); padding:2px 0; }
+.queue > div > span { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--dim); }
+.queue .icon svg { width:14px; height:14px; }
+
+/* resets */
+.resets { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:6px 0; font-size:12.5px; color:var(--dim); }
+label.check { display:flex; align-items:center; gap:8px; margin:6px 0; }
+
+/* letters and the snowman */
+.gifts { display:flex; gap:10px; margin-top:14px; }
+.chat:not(.fresh) .gifts { display:none; }
+.gifts button { position:relative; background:none; border:0; padding:4px; }
+.gifts img { width:30px; height:30px; display:block; transition:transform .15s var(--ease); }
+.gifts button:hover img { transform:translateY(-3px) rotate(-6deg); }
+body.has-mail .gifts .envelope::after { content:""; position:absolute; top:2px; right:1px; width:8px; height:8px; border-radius:50%; background:var(--accent); }
+body.has-mail .gifts .snowman img { animation:wobble 2.4s ease-in-out infinite; transform-origin:50% 100%; }
+body:not(.has-mail) .gifts .envelope { opacity:.55; }
+@keyframes wobble { 0%, 70%, 100% { transform:rotate(0); } 76% { transform:rotate(-9deg); } 84% { transform:rotate(7deg); } 92% { transform:rotate(-3deg); } }
+@media (prefers-reduced-motion: reduce) { body.has-mail .gifts .snowman img { animation:none; } }
+#letters { position:relative; }
+#letters b:not(:empty) { position:absolute; top:-2px; right:-2px; min-width:13px; padding:0 3px; border-radius:7px; background:var(--accent); color:#fff; font-size:9.5px; line-height:13px; }
+.letters { overflow:auto; max-height:65vh; display:flex; flex-direction:column; gap:10px; }
+.letters article { border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+.letters article img { float:right; width:28px; }
+.letters h3 { margin:0 0 8px; } .letters h3 em { font-style:normal; font-size:10.5px; color:var(--accent); }
+.letters p { white-space:pre-wrap; line-height:1.55; margin:0 0 10px; }

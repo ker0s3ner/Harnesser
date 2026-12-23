@@ -4,6 +4,9 @@ import "./style.css";
 import { activity, draw as drawActivity, toggleActivity } from "./activity";
 import { initEvents } from "./api";
 import { ChatView, redraw, running } from "./chat";
+import { forget } from "./queue";
+import { watchResets } from "./resets";
+import { setupGifts } from "./gifts";
 import { I } from "./icons";
 import { closeMenus, contexts, dialog, Item, menuAt, openMenu } from "./menu";
 import * as side from "./panel";
@@ -61,6 +64,7 @@ function refresh() {
 }
 
 function removeChat(chat: Chat) {
+  forget(chat.id);
   running.get(chat.id)?.stop();
   state.chats = state.chats.filter((c) => c.id !== chat.id);
   side.panel.tabs.filter((t) => t.kind === "chat").forEach(side.close);
@@ -121,7 +125,7 @@ function shell() {
       <nav id="tree"></nav><div id="picked" hidden></div>
       <footer><button class="icon" id="prefs" title="Settings">${I.gear}</button><button class="icon" id="prs" title="Pull requests">${I.pr}</button>
         <button class="icon" id="issues" title="Issues">${I.issue}</button><button class="icon" id="tasks" title="Tasks">${I.board}</button><button class="icon" id="usage" title="Usage">${I.usage}</button>
-        <span></span><button class="icon" id="updates" hidden>${I.up}<b></b></button></footer></aside>
+        <span></span><button class="icon" id="letters" title="Letters" hidden>${I.mail}<b></b></button><button class="icon" id="updates" hidden>${I.up}<b></b></button></footer></aside>
     <main><header id="head" data-tauri-drag-region><button id="title"><span></span>${I.more}</button></header><div id="conversation"></div></main>
     <div id="side-grip" title="Drag to resize"></div>
     <aside id="activity" hidden></aside>
@@ -200,6 +204,8 @@ async function boot() {
 
   if (!state.settings.onboarded) onboarding();
   watchForUpdates(() => state.settings.autoUpdate);
+  watchResets();
+  void setupGifts();
 
   // long enough to be seen, never a wait
   await new Promise((r) => setTimeout(r, Math.max(0, 1600 - (performance.now() - started))));

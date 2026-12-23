@@ -51,7 +51,7 @@ function command(cmd: string, cwd: string, signal: { stop?: () => void }, patien
   return new Promise((resolve) => {
     const kill = () => { invoke("proc_kill", { id }); servers.delete(id); };
     // a server says it is up and then goes quiet; a build or test run keeps printing until it exits
-    const serverish = /\b(serve|server|dev|start|watch|preview|http\.server|vite|nodemon|uvicorn|flask run|runserver)\b/i.test(cmd);
+    const serverish = /\b(npm|pnpm|yarn|bun)( run)? (dev|start|serve|preview|watch)\b|\bhttp\.server\b|\bvite\b(?! build)|\bnodemon\b|\buvicorn\b|\bflask run\b|\brunserver\b|\bserve\b |--watch\b/i.test(cmd);
     const timer = setTimeout(() => {
       if (done) return;
       done = true;
@@ -137,7 +137,7 @@ export async function useTool(name: string, args: any, c: Context): Promise<stri
       const cmd = String(args.command ?? "").trim();
       if (!cmd) return "command is missing";
       if (!(await allowed("Let the local model run this command?", cmd))) return refused;
-      return await command(cmd, root, c.signal, c.patience ?? 120_000);
+      return await command(cmd, root, c.signal, c.patience ?? 3_600_000);
     }
     if (name === "browser_open") {
       const url = String(args.url ?? "");

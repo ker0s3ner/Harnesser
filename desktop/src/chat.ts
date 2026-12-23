@@ -13,7 +13,10 @@ import { cite, hoverCards, Source } from "./sources";
 import { Ev, PROVIDERS, Turn } from "./providers";
 import { buddy, walker, walkerFrames } from "./buddies";
 import { cap, effortsFor, loadCatalog, modelName } from "./picker";
-import { exhausted, refreshUsage, windows } from "./usage";
+import { asset } from "./asset";
+import { giftsHtml } from "./gifts";
+import { exhausted, refreshUsage, until, windows } from "./usage";
+import { enqueue, Queued, queueOf, take, waiting } from "./queue";
 import { briefing, Chat, chatById, env, foldersOf, installed, Msg, nodes, save, shortPath, state, ui } from "./state";
 import { Host } from "./agent";
 import { isSpent, markSpent, moveTo, successor } from "./handoff";
@@ -42,6 +45,7 @@ const GUIDE = [
   "For work with three or more steps, keep a task list with your todo or task-list tool and update it as each step finishes.",
   "At most 4 series and one shared y axis. Always name both axes. Use log for values spanning many orders of magnitude, trend for a fitted line, and label only a few notable points.",
   "When you use facts from the web, cite each one right after its sentence as a Markdown link [Site name](https://...), using only addresses you actually opened or found.",
+  "A command that takes minutes is fine: run it in the foreground with a long timeout and wait for it. Anything left in the background stops when your reply ends.",
   "To illustrate, you may embed ![description](https://upload.wikimedia.org/...) images, only with addresses you actually found.",
 ].join("\n");
 
@@ -58,8 +62,8 @@ export class ChatView {
   constructor(public chat: Chat) {
     this.el.className = "chat";
     this.el.innerHTML = `<div class="log"></div>
-      <div class="hero"><div class="mark"><img src="/mark.png" alt=""></div><h1></h1></div>
-      <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
+      <div class="hero"><div class="mark"><img src="${asset("mark.png")}" alt=""></div><h1></h1>${giftsHtml()}</div>
+      <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="queue" hidden></div><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
         <div class="typing"><div class="mirror" aria-hidden="true"></div><textarea rows="1"></textarea></div><div class="warn" hidden></div>
         <div class="row status">
           <button class="icon" data-a="attach" title="Add images, or turn memory off">${I.plus}</button>
@@ -80,6 +84,22 @@ export class ChatView {
       state.settings.folded.todos = !state.settings.folded.todos;
       save();
       redraw();
+    });
+    this.el.querySelector(".queue")!.addEventListener("click", (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-q]");
+      if (!b) return;
+      const act = b.dataset.q, i = +(b.dataset.i ?? 0), id = this.chat.id;
+      if (act === "drop") take(id, i);
+      if (act === "edit") {
+        const item = take(id, i)!;
+        this.input.value = item.text;
+        this.files.push(...item.files);
+        this.chips();
+        this.fit();
+        this.focus();
+      }
+      if (act === "now") sendNow(this.chat, i);
+      redraw(id);
     });
     this.input.addEventListener("input", () => this.fit());
     this.mentions = attach(this.input, () => this.chat);
@@ -106,7 +126,7 @@ export class ChatView {
       if (a === "yolo") { state.settings.yolo = !state.settings.yolo; save(); redraw(); }
       if (a === "folder") menuAt(b!, this.folderItems());
       if (a === "branch") navigator.clipboard.writeText(this.branch);
-      if (a === "send") running.has(this.chat.id) && !this.input.value ? running.get(this.chat.id)!.stop() : this.send();
+      if (a === "send") running.has(this.chat.id) && !this.input.value && !this.files.length ? running.get(this.chat.id)!.stop() : this.send();
     };
     this.el.querySelector(".dock")!.addEventListener("click", controls);
     this.el.querySelector(".hero")!.addEventListener("click", controls);
@@ -166,6 +186,21 @@ export class ChatView {
   /** The way back down, offered once you have scrolled away from the newest message. */
   jump() {
     this.el.querySelector<HTMLElement>(".jump")!.hidden = !this.chat.messages.length || this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 120;
+  }
+
+  /** Messages waiting for the current reply to end. */
+  queue() {
+    const box = this.el.querySelector<HTMLElement>(".queue")!, list = queueOf(this.chat.id);
+    box.hidden = !list.length;
+    if (box.hidden) return;
+    const busy = running.has(this.chat.id), held = waiting.get(this.chat.id);
+    const why = held ? `waiting for ${PROVIDERS[held].label} to reset` : busy ? "sends when this reply ends" : "paused";
+    const html = `<header><b>Queued</b><small>${list.length} · ${esc(why)}</small></header>` + list.map((q, i) =>
+      `<div><span>${esc(q.text || "Image")}${q.files.length ? ` <small>+${q.files.length} image${q.files.length > 1 ? "s" : ""}</small>` : ""}</span>
+        <button class="icon" data-q="now" data-i="${i}" title="${busy ? "Stop the reply and send this now" : "Send now"}">${I.send}</button>
+        <button class="icon" data-q="edit" data-i="${i}" title="Edit">${I.edit}</button>
+        <button class="icon" data-q="drop" data-i="${i}" title="Remove">${I.close}</button></div>`).join("");
+    if (box.innerHTML !== html) box.innerHTML = html;
   }
 
   /** What the assistant has planned and how far along it is. */
@@ -337,8 +372,9 @@ export class ChatView {
       const first = li.querySelector(":scope > img:first-child, :scope > p:first-child > img:first-child");
       if (first && !first.previousSibling?.textContent?.trim()) li.classList.add("pictured");
     });
-    if (stick) this.log.scrollTop = this.log.scrollHeight;
     this.tasks();
+    this.queue();
+    if (stick) this.log.scrollTop = this.log.scrollHeight;
     this.jump();
     this.status();
   }
@@ -375,14 +411,16 @@ export class ChatView {
     q(".hero h1").innerHTML = code
       ? `Start a chat in <button data-a="folder" title="${esc(c.cwd)}">${I.folder}${esc(c.cwd === env.home ? "home" : c.cwd.split(/[/\\]/).filter(Boolean).pop() ?? "/")}</button>`
       : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-    this.input.placeholder = running.has(c.id) ? "Type to answer a running command…" : fresh ? (code ? "What do you want to build?" : "How can I help?") : "Reply, or !command to run it in your shell";
+    const run = running.get(c.id);
+    this.input.placeholder = run ? (run.input ? "Type to answer a running command…" : "Queue your next message…") : fresh ? (code ? "What do you want to build?" : "How can I help?") : "Reply, or !command to run it in your shell";
     q(".branch").hidden = !code || !this.branch;
     q(".branch").innerHTML = `${I.branch} ${esc(this.branch)}`;
-    const busy = running.has(c.id) && !this.input.value;
+    const busy = !!run && !this.input.value && !this.files.length;
     const warn = blocked(c, this.input.value);
     q(".warn").textContent = warn;
     q(".warn").hidden = !warn;
     q(".send").innerHTML = busy ? I.stop : I.send;
+    q(".send").title = busy ? "Stop" : run && !run.input ? "Queue message" : "Send";
     q(".send").classList.toggle("idle", !busy && !this.input.value.trim() && !this.files.length);
     const meter: string[] = [];
     for (const { label, used } of windows(c.provider)) {
@@ -394,22 +432,49 @@ export class ChatView {
   async send() {
     const text = this.input.value.trim();
     const run = running.get(this.chat.id);
-    if (run) {
-      if (run.input) { run.input(this.input.value + "\n"); this.input.value = ""; this.fit(); }
+    if (run?.input) {
+      run.input(this.input.value + "\n");
+      this.input.value = "";
+      this.fit();
       return;
     }
     if (!text && !this.files.length) return;
     this.input.value = "";
     this.fit();
     if (command(this.chat, text)) return;
-    if (text.startsWith("!")) shell(this.chat, text.slice(1).trim());
-    else {
-      const files = this.files;
-      this.files = [];
-      this.chips();
-      turn(this.chat, text || "Describe the attached image.", files);
-    }
+    const item = { text, files: this.files };
+    this.files = [];
+    this.chips();
+    if (!run) return dispatch(this.chat, item);
+    enqueue(this.chat.id, item);
+    this.draw();
   }
+}
+
+function dispatch(chat: Chat, { text, files }: Queued) {
+  // a message going out is what you want to see
+  views.forEach((v) => v.chat.id === chat.id && requestAnimationFrame(() => (v.log.scrollTop = v.log.scrollHeight)));
+  if (text.startsWith("!")) shell(chat, text.slice(1).trim());
+  else void turn(chat, text || "Describe the attached image.", files);
+}
+
+/** Sends the next queued message, if the chat is free. */
+export function drain(chat: Chat) {
+  if (running.has(chat.id) || !chatById(chat.id)) return;
+  waiting.delete(chat.id);
+  const next = take(chat.id);
+  if (next) dispatch(chat, next);
+}
+
+/** Chats to carry on with even though their reply was stopped. */
+const jumped = new Set<string>();
+function sendNow(chat: Chat, index: number) {
+  const item = take(chat.id, index);
+  if (!item) return;
+  enqueue(chat.id, item, true);
+  const run = running.get(chat.id);
+  if (run) { jumped.add(chat.id); run.stop(); }
+  else drain(chat);
 }
 
 const changed = (chat: Chat) => views.forEach((v) => v.chat.id === chat.id && v.later());
@@ -444,7 +509,12 @@ function shell(chat: Chat, command: string) {
     changed(chat);
   };
   onProc(id, (e) => {
-    if (e.kind === "exit") { if (e.data !== "0") add(`\n[exit ${e.data}]`); finish(chat); }
+    if (e.kind === "exit") {
+      if (e.data !== "0") add(`\n[exit ${e.data}]`);
+      finish(chat);
+      // after a failed command, what was queued waits for you
+      if (jumped.delete(chat.id) || e.data === "0") setTimeout(() => drain(chat));
+    }
     else add(e.data);
   });
   running.set(chat.id, { label: `$ ${command}`, since: Date.now(), stop: () => invoke("proc_kill", { id }), input: (t) => { add(t); invoke("proc_stdin", { id, data: t }); } });
@@ -592,6 +662,14 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
   if (!stopped) announce(chat, answer ? "Reply ready" : "Stopped with an error");
   if (first && answer && state.settings.autoName && chat.named !== "user") modelTitle(chat);
   if (answer) learn(chat, prompt, answer);
+  // a plan that ran out is tried again when it comes back
+  if (limit && failed && state.settings.resumeQueue && exhausted(chat.provider)) {
+    enqueue(chat.id, { text: answer ? "Continue where you left off." : prompt, files: answer ? [] : images }, true);
+    waiting.set(chat.id, chat.provider);
+    chat.messages.push({ role: "note", text: `Queued to try again when ${PROVIDERS[chat.provider].label} resets, in ${until(Math.max(...windows(chat.provider).map((w) => (w.used >= 0.999 ? w.resets : 0))))}` });
+    save();
+    changed(chat);
+  } else if (jumped.delete(chat.id) || ok) setTimeout(() => drain(chat));
   return ok;
 }
 

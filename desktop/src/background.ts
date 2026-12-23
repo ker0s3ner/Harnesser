@@ -1,5 +1,6 @@
 // What sits behind the interface: nothing, a gradient, one of the drawings, a colour or your own picture.
 import { invoke } from "./api";
+import { asset } from "./asset";
 import { state } from "./state";
 
 export const BACKGROUNDS: [key: string, label: string, css: string][] = [
@@ -9,10 +10,10 @@ export const BACKGROUNDS: [key: string, label: string, css: string][] = [
   ["forest", "Forest", "linear-gradient(150deg, #0c1f17, #2e6a4a 60%, #b9c77a)"],
   ["ember", "Ember", "radial-gradient(circle at 75% 85%, #e0683f, #5a1d28 45%, #120c14 80%)"],
   ["aurora", "Aurora", "radial-gradient(circle at 20% 20%, #2fbf9f, transparent 45%), radial-gradient(circle at 80% 30%, #7b5cff, transparent 50%), radial-gradient(circle at 50% 90%, #e0589a, #0d1020 60%)"],
-  ["mountains", "Mountains", 'url("/bg/mountains.jpg")'],
-  ["valley", "Valley", 'url("/bg/valley.jpg")'],
-  ["desert", "Desert", 'url("/bg/horse.jpg")'],
-  ["church", "Church", 'url("/bg/church.jpg")'],
+  ["mountains", "Mountains", `url("${asset("bg/mountains.jpg")}")`],
+  ["valley", "Valley", `url("${asset("bg/valley.jpg")}")`],
+  ["desert", "Desert", `url("${asset("bg/horse.jpg")}")`],
+  ["church", "Church", `url("${asset("bg/church.jpg")}")`],
 ];
 
 let picture = ""; // the user's own image, as a data URL
