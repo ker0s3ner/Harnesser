@@ -1,8 +1,9 @@
 // A chat: transcript and composer. Used by the main column and by side chats.
+import { pickFolder } from "./projects";
 import { invoke, onProc, uid } from "./api";
 import { I } from "./icons";
 import { esc, render } from "./md";
-import { ask, contexts, Item, menuAt } from "./menu";
+import { contexts, Item, menuAt } from "./menu";
 import { Ev, PROVIDERS, Turn } from "./providers";
 import { buddy, walker, walkerFrames } from "./buddies";
 import { cap, effortsFor, loadCatalog, modelName } from "./picker";
@@ -102,7 +103,7 @@ export class ChatView {
         return { label: f.slice(cut + 1), hint: shortPath(f.slice(0, cut)), checked: f === this.chat.cwd, run: () => set(f) };
       }),
       ...(known.length ? ["-" as const] : []),
-      { label: "Choose a folder…", run: async () => { const p = await ask("Folder for this chat", this.chat.cwd); if (p) set(p.startsWith("~") ? env.home + p.slice(1) : p); } },
+      { label: "Choose a folder…", run: async () => { const p = await pickFolder(); if (p) set(p); } },
       { label: "Open terminal here", run: () => ui.terminal(this.chat.cwd) },
     ];
   }

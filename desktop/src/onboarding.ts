@@ -4,6 +4,7 @@ import { buddy, walker } from "./buddies";
 import { I } from "./icons";
 import { esc } from "./md";
 import { applyLook, INSTALL, reviewImport } from "./prefs";
+import { folderName, pickFolder } from "./projects";
 import { PROVIDERS } from "./providers";
 import { addNode, env, facts, installed, newChat, nodes, save, shortPath, state, ui, usable } from "./state";
 
@@ -74,25 +75,16 @@ export function onboarding() {
   const project = () => {
     const mine = Object.values(nodes).filter((n) => n.kind === "project");
     page.innerHTML = `<h1>Add a project</h1><p>A project is a folder on this computer. Its chats run there and are filed together.</p>
-      <label>Folder<input id="ob-path" placeholder="~/Projects/my-app" spellcheck="false"></label>
-      <label>Name<input id="ob-name" placeholder="Taken from the folder" spellcheck="false"></label>
-      <div class="line"><button class="choice" id="ob-add"><b>Add project</b></button><small></small></div>
+      <div class="line"><button class="choice" id="ob-add"><b>Choose a folder…</b></button><small></small></div>
       ${mine.length ? `<p class="none">${mine.length} project${mine.length > 1 ? "s" : ""} already set up.</p>` : ""}`;
-    const path = page.querySelector<HTMLInputElement>("#ob-path")!, name = page.querySelector<HTMLInputElement>("#ob-name")!;
-    const say = (t: string) => (page.querySelector(".line small")!.textContent = t);
-    const add = async () => {
-      const full = path.value.trim().replace(/^~(?=$|[/\\])/, env.home).replace(/(?<=.)[/\\]+$/, "");
-      if (!full) return say("Type a folder first.");
-      try { await invoke("fs_list", { path: full }); } catch { return say("That folder doesn't exist."); }
-      const title = name.value.trim() || full.split(/[/\\]/).pop()!;
+    page.querySelector("#ob-add")!.addEventListener("click", async () => {
+      const full = await pickFolder();
+      if (!full) return;
+      const title = folderName(full);
       added = await addNode("project", title, null, full);
-      path.value = name.value = "";
-      say(`Added ${title} (${shortPath(full)})`);
+      page.querySelector(".line small")!.textContent = `Added ${title} (${shortPath(full)})`;
       ui.refresh();
-    };
-    page.querySelector("#ob-add")!.addEventListener("click", add);
-    [path, name].forEach((f) => f.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") add(); }));
-    path.focus();
+    });
   };
 
   const look = () => {

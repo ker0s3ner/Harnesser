@@ -81,10 +81,7 @@ main:has(.chat.fresh) #title { visibility:hidden; }
 .group button { margin-left:auto; opacity:0; padding:2px; } .group:hover button { opacity:1; }
 .group.drop { background:var(--sel); outline:1px dashed var(--accent); }
 #sidebar footer { padding-top:4px; border-top:1px solid var(--line); }
-#prefs { width:100%; justify-content:flex-start; gap:10px; padding:7px 8px; }
-#prefs b { width:24px; height:24px; display:grid; place-items:center; border-radius:6px; background:var(--sel); font-size:10.5px; color:var(--dim); }
-#prefs span { flex:1; text-align:left; } #prefs svg { color:var(--faint); }
-
+ 
 /* ---- chat */
 .chat { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .log { flex:1; overflow:auto; padding:14px 24px 10px; user-select:text; -webkit-user-select:text; }
@@ -369,3 +366,53 @@ body.has-bg.glass #panel { background:color-mix(in srgb, var(--bg) 70%, transpar
 .swatch:hover:not(:disabled) { background-color:transparent; filter:brightness(1.12); }
 .swatch.on { outline:2px solid var(--accent); outline-offset:1px; }
 .field input[type=range] { width:224px; flex:none; padding:0; accent-color:var(--accent); background:none; border:0; box-shadow:none; }
+
+/* ---- menus and dialogs, close to T3 Code: near-black, roomy, with a footer bar */
+body[data-theme="dark"] { --pop:#141416; }
+.menu { border-radius:12px; padding:5px; min-width:208px; font-size:13px; box-shadow:0 18px 44px -14px #000c; }
+.menu button { min-height:30px; border-radius:7px; }
+.menu hr { margin:5px 4px; }
+.dialog { border-radius:18px; padding:22px; box-shadow:0 30px 90px -20px #000d; }
+.dialog.sheet-dialog { width:min(520px, 92vw); gap:10px; overflow:auto; }
+.sheet-dialog header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:6px; }
+.sheet-dialog header h2 { margin:0; font-size:19px; font-weight:600; }
+.sheet-dialog label { font-size:13px; font-weight:500; margin-top:6px; }
+.sheet-dialog footer { display:flex; align-items:center; gap:8px; margin:10px -22px -22px; padding:14px 22px; border-top:1px solid var(--line); background:var(--hover); }
+.sheet-dialog footer span { flex:1; }
+.sheet-dialog footer button { padding:7px 14px; border-radius:9px; border:1px solid var(--line2); }
+.sheet-dialog footer button.danger-soft { border-color:transparent; background:#e5484d22; color:#ee8079; }
+.named { display:flex; align-items:center; border:1px solid var(--line2); border-radius:11px; padding-left:13px; color:var(--dim); }
+.named:focus-within { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+.named input { flex:1; border:0; background:none; box-shadow:none; padding:10px 12px; }
+.folders { border:1px solid var(--line2); border-radius:11px; overflow:hidden; flex:none; }
+.folders > div, .folders > button { display:flex; align-items:center; gap:11px; width:100%; min-height:44px; padding:0 10px 0 13px; border-bottom:1px solid var(--line); border-radius:0; justify-content:flex-start; }
+.folders > :last-child { border-bottom:0; }
+.folders > div span { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.folders.empty { display:flex; flex-direction:column; align-items:center; gap:8px; padding:24px 12px; }
+.folders.empty p { margin:0; color:var(--dim); }
+.folders.empty button { width:auto; padding:5px 14px; border-radius:9px; background:var(--sel); }
+.sheet-dialog table { width:100%; border-collapse:collapse; font-size:13px; }
+.sheet-dialog th { text-align:left; font-weight:400; color:var(--dim); padding:6px 0; border-bottom:1px solid var(--line); }
+.sheet-dialog td { padding:9px 8px 9px 0; }
+.sheet-dialog td .buddy, .sheet-dialog td img { width:16px; height:14px; object-fit:contain; margin-right:9px; vertical-align:-2px; }
+.dialog.page-dialog { width:min(640px, 94vw); height:min(560px, 86vh); overflow:hidden; }
+.page-dialog .body { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:6px; }
+.page-dialog .body > * { flex:none; }
+.page-dialog h3 { margin:10px 0 2px; color:var(--dim); font-weight:500; }
+.entry { display:flex; align-items:flex-start; gap:11px; width:100%; padding:9px 10px; border-radius:9px; justify-content:flex-start; text-align:left; white-space:normal; }
+.entry svg { flex:none; margin-top:3px; color:var(--dim); }
+.entry span { display:flex; flex-direction:column; } .entry b { font-weight:500; } .entry small { color:var(--dim); }
+.use { border:1px solid var(--line); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:8px; }
+.use > div:first-child { display:flex; align-items:center; gap:10px; } .use > div:first-child small { margin-left:auto; color:var(--dim); }
+.use .none { margin:0; font-size:12.5px; }
+.meter-row { display:grid; grid-template-columns:92px 1fr auto; align-items:center; gap:10px; color:var(--dim); }
+.meter-row i { height:6px; border-radius:3px; background:var(--sel); overflow:hidden; } .meter-row u { display:block; height:100%; background:var(--accent); }
+
+#new-project { width:100%; justify-content:flex-start; }
+#sidebar footer { display:flex; align-items:center; gap:4px; padding:8px 4px 2px; }
+#sidebar footer > span { flex:1; }
+#sidebar footer .icon { width:32px; height:32px; border-radius:50%; color:var(--dim); }
+#sidebar footer svg { width:17px; height:17px; }
+#updates { position:relative; background:var(--sel); color:var(--text) !important; }
+#updates b { position:absolute; top:-3px; right:-3px; min-width:15px; height:15px; border-radius:8px; background:var(--accent); color:#fff; font-size:9.5px; line-height:15px; }
+.named input { color:var(--text); }

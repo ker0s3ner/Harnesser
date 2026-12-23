@@ -4,7 +4,8 @@ import { I } from "./icons";
 import { esc } from "./md";
 import { ask, confirmBox, contexts, Item, menuAt } from "./menu";
 import { PROVIDERS } from "./providers";
-import { addNode, Chat, editNodes, env, folderFor, foldersOf, newChat, Node, nodes, removeNode, save, state, ui } from "./state";
+import { projectDialog } from "./projects";
+import { addNode, Chat, editNodes, folderFor, foldersOf, newChat, Node, nodes, removeNode, save, state, ui } from "./state";
 import { modelTitle } from "./titles";
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -60,7 +61,8 @@ export function setupSidebar(current: () => string, onRemove: (c: Chat) => void)
     return [
       { label: "New chat", run: () => ui.show(newChat()) },
       ...(state.settings.mode === "code" ? [{ label: "New section…", run: () => create("section", null) }] : []),
-      { label: "Preferences…", run: () => ui.prefs() },
+      { label: "New project…", run: () => projectDialog() },
+      { label: "Settings…", run: () => ui.prefs() },
     ];
   });
 }
@@ -96,18 +98,10 @@ export function chatMenu(chat: Chat): Item[] {
   ];
 }
 
-async function create(kind: "section" | "sub" | "project", parent: string | null) {
-  const label = kind === "sub" ? "subsection" : kind;
-  const name = await ask(`New ${label}`, "", false, "Name");
+async function create(kind: "section" | "sub", parent: string | null) {
+  const name = await ask(`New ${kind === "sub" ? "subsection" : kind}`, "", false, "Name");
   if (!name) return;
-  let path = "";
-  if (kind === "project") {
-    path = (await ask(`Folder for ${name}`, "~/Dev/", false, "Leave empty for none")) ?? "";
-    if (path.startsWith("~")) path = env.home + path.slice(1);
-    path = path.replace(/\/$/, "");
-    if (path === env.home + "/Dev") path = "";
-  }
-  await addNode(kind, name.replace(/\//g, "-"), parent, path);
+  await addNode(kind, name.replace(/\//g, "-"), parent);
   if (parent) state.settings.folded[parent] = false;
   save();
   drawSidebar();
@@ -117,9 +111,10 @@ export function nodeMenu(n: Node): Item[] {
   return [
     { label: "New chat here", run: () => ui.show(newChat(n.id)) },
     ...(n.kind === "section" ? [{ label: "New subsection…", run: () => create("sub", n.id) }] : []),
-    ...(n.kind === "section" || n.kind === "sub" ? [{ label: "New project…", run: () => create("project", n.id) }] : []),
+    ...(n.kind === "section" || n.kind === "sub" ? [{ label: "New project…", run: () => projectDialog(undefined, n.id) }] : []),
     "-",
-    { label: "Rename…", run: async () => { const v = await ask("Rename", n.name); if (v) { await editNodes((all) => { if (all[n.id]) all[n.id].name = v.replace(/\//g, "-"); }); drawSidebar(); } } },
+    ...(n.kind === "project" ? [{ label: "Project settings…", run: () => projectDialog(n) }] : []),
+    ...(n.kind === "project" ? [] : [{ label: "Rename…", run: async () => { const v = await ask("Rename", n.name); if (v) { await editNodes((all) => { if (all[n.id]) all[n.id].name = v.replace(/\//g, "-"); }); drawSidebar(); } } }]),
     { label: "Instructions…", run: async () => { const v = await ask(`Instructions for ${n.name}`, n.instructions ?? "", true); if (v !== null) await editNodes((all) => { if (all[n.id]) all[n.id].instructions = v.slice(0, 8000); }); } },
     ...(foldersOf(n)[0] ? [{ label: "Open terminal in folder", run: () => ui.terminal(foldersOf(n)[0]) },
                            { label: "Copy folder path", run: () => { navigator.clipboard.writeText(foldersOf(n)[0]); } }] : []),

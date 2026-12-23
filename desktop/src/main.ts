@@ -5,12 +5,13 @@ import { activity, draw as drawActivity, toggleActivity } from "./activity";
 import { initEvents } from "./api";
 import { ChatView, redraw, running } from "./chat";
 import { I } from "./icons";
-import { esc } from "./md";
 import { closeMenus, contexts, dialog, Item, menuAt, openMenu } from "./menu";
 import * as side from "./panel";
 import { loadPicture } from "./background";
 import { onboarding } from "./onboarding";
-import { watchForUpdates } from "./updates";
+import { githubPage, usagePage } from "./pages";
+import { projectDialog } from "./projects";
+import { showUpdates, watchForUpdates } from "./updates";
 import { loadCatalog, modelPicker } from "./picker";
 import { refreshUsage } from "./usage";
 import { ACTIONS, applyLook, combo, comboOf, preferences, pretty } from "./prefs";
@@ -104,7 +105,7 @@ function rightClick(e: MouseEvent) {
     { label: "Open terminal", hint: pretty(combo("terminal")), run: actions.terminal },
     { label: "Open browser", hint: pretty(combo("browser")), run: actions.browser },
     "-",
-    { label: "Preferences…", hint: pretty(combo("prefs")), run: actions.prefs },
+    { label: "Settings…", hint: pretty(combo("prefs")), run: actions.prefs },
   ]);
 }
 
@@ -112,9 +113,12 @@ function shell() {
   $("#app").innerHTML = `
     <aside id="sidebar"><div class="titlebar" data-tauri-drag-region></div>
       <button id="new-chat">${I.plus}<span>New chat</span></button>
+      <button id="new-project">${I.folder}<span>New project</span></button>
       <label id="searchbox">${I.search}<input id="search" placeholder="Search" spellcheck="false"></label>
       <nav id="tree"></nav>
-      <footer><button id="prefs"><b>${esc((env.home.split(/[/\\]/).pop() || "a").slice(0, 2).toUpperCase())}</b><span>Preferences</span>${I.prefs}</button></footer></aside>
+      <footer><button class="icon" id="prefs" title="Settings">${I.gear}</button><button class="icon" id="prs" title="Pull requests">${I.pr}</button>
+        <button class="icon" id="issues" title="Issues">${I.issue}</button><button class="icon" id="usage" title="Usage">${I.usage}</button>
+        <span></span><button class="icon" id="updates" hidden>${I.up}<b></b></button></footer></aside>
     <main><header id="head" data-tauri-drag-region><button id="title"><span></span>${I.more}</button></header><div id="conversation"></div></main>
     <aside id="activity" hidden></aside>
     <aside id="panel"></aside>
@@ -124,6 +128,11 @@ function shell() {
     <div id="winright"><button class="icon" id="show-activity" title="Activity panel">${I.list}</button><button class="icon" id="show-panel" title="Side panel">${I.panel}</button></div>`;
   $("#new-chat").addEventListener("click", actions.new);
   $("#prefs").addEventListener("click", actions.prefs);
+  $("#prs").addEventListener("click", () => githubPage("pr", current()));
+  $("#issues").addEventListener("click", () => githubPage("issue", current()));
+  $("#usage").addEventListener("click", usagePage);
+  $("#updates").addEventListener("click", showUpdates);
+  $("#new-project").addEventListener("click", () => projectDialog());
   $("#hide").addEventListener("click", actions.sidebar);
   $("#back").addEventListener("click", () => step(past, future));
   $("#forward").addEventListener("click", () => step(future, past));

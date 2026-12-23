@@ -6,6 +6,7 @@ import { esc } from "./md";
 import { ask, confirmBox, dialog } from "./menu";
 import { PROVIDERS } from "./providers";
 import { checkForUpdates } from "./updates";
+import { pickFolder } from "./projects";
 import { applyBackground, BACKGROUNDS, cssFor, hasPicture, setPicture } from "./background";
 import { editNodes, env, facts, importTerminalChats, installed, nodes, removeFact, save, shortPath, state, Settings, ui, usable } from "./state";
 
@@ -13,7 +14,7 @@ export const ACTIONS: Record<string, [string, string]> = {
   new: ["New chat", "mod+n"], sidebar: ["Toggle sidebar", "mod+b"], panel: ["Toggle side panel", "mod+\\"],
   activity: ["Activity panel", "mod+shift+a"], changes: ["Changes", "mod+shift+d"], browser: ["Browser", "mod+shift+b"],
   files: ["Files", "mod+shift+f"], terminal: ["Terminal", "mod+j"], sidechat: ["Side chat", "mod+;"],
-  model: ["Choose model", "mod+k"], prefs: ["Preferences", "mod+,"],
+  model: ["Choose model", "mod+k"], prefs: ["Settings", "mod+,"],
 };
 export const combo = (action: string) => state.settings.keys[action] || ACTIONS[action]?.[1] || "";
 export const pretty = (c: string) => env.os === "macos"
@@ -72,7 +73,7 @@ let openDialog: HTMLElement | null = null;
 
 export function preferences(tab = "general") {
   if (openDialog?.isConnected) openDialog.parentElement!.remove();
-  const d = dialog(`<nav><h3>Preferences</h3>${TABS.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join("")}</nav>
+  const d = dialog(`<nav><h3>Settings</h3>${TABS.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join("")}</nav>
     <section></section><button class="icon close" title="Close">${I.close}</button>`, "prefs");
   openDialog = d.el;
   const page = d.el.querySelector("section")!;
@@ -88,7 +89,7 @@ export function preferences(tab = "general") {
     let html = `<h2>${TABS.find(([k]) => k === name)![1]}</h2>`;
     if (name === "general") html +=
       field("Start in", "Code groups chats by project and folder. Chat is a plain list.", select("mode", [["code", "Code"], ["chat", "Chat"]])) +
-      field("Default folder", "Where chats without a project run.", text("home", env.home)) +
+      field("Default folder", "Where chats without a project run.", `<button id="homepick">${esc(shortPath(s.home || env.home))}</button>`) +
       field("Default assistant", "", select("provider", usable().map((p) => [p.key, p.label]))) +
       field("Setup", "Go through the welcome steps again.", `<button id="setup">Run setup</button>`);
     if (name === "appearance") html +=
@@ -214,6 +215,7 @@ export function preferences(tab = "general") {
       el.textContent = "Checking…";
       el.textContent = await checkForUpdates().catch(() => "Couldn't check. Try again");
     });
+    on("#homepick", "click", async () => { const p = await pickFolder(); if (p) { s.home = p; changed(); show(name); } });
     on("#resetkeys", "click", () => { s.keys = {}; changed(); show(name); });
     on("#export", "click", (el) => { navigator.clipboard.writeText(JSON.stringify(state.chats.filter((c) => c.messages.length), null, 1)); el.textContent = "Copied"; });
     on("#reimport", "click", async (el) => { const n = await importTerminalChats(); el.textContent = `Imported ${n}`; changed(); });
