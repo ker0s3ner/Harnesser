@@ -135,7 +135,11 @@ fn launch(app: AppHandle, id: String, mut cmd: Command, stdin: Option<String>, k
 
 #[tauri::command]
 pub fn env_info() -> EnvInfo {
-    let bins = ALLOWED.iter().chain(["xcrun"].iter()).filter(|b| which::which(b).is_ok()).map(|b| b.to_string()).collect();
+    let mut bins: Vec<String> = ALLOWED.iter().chain(["xcrun"].iter()).filter(|b| which::which(b).is_ok()).map(|b| b.to_string()).collect();
+    // only a full Xcode has the Simulator; the command line tools alone have xcrun but no simctl
+    if cfg!(target_os = "macos") && std::process::Command::new("xcrun").args(["-f", "simctl"]).output().is_ok_and(|o| o.status.success()) {
+        bins.push("simctl".into());
+    }
     EnvInfo { os: std::env::consts::OS, arch: std::env::consts::ARCH, home: home().display().to_string(), bins }
 }
 

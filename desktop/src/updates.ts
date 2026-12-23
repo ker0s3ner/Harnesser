@@ -1,7 +1,6 @@
 // Updates for Harnesser itself (from GitHub releases) and for the assistant tools it runs.
 import { invoke } from "./api";
 import { buddy } from "./buddies";
-import { I } from "./icons";
 import { esc } from "./md";
 import { dialog } from "./menu";
 import { PROVIDERS } from "./providers";
@@ -47,16 +46,17 @@ export function showUpdates() {
     go.textContent = "Updating…";
     const cell = (key: string) => d.el.querySelector<HTMLElement>(`[data-row="${key}"] td:last-child`)!;
     let failed = false;
+    const why = (text: string) => d.el.querySelector("table")!.insertAdjacentHTML("afterend", `<pre class="why">${esc(text)}</pre>`);
     for (const t of [...tools]) {
       cell(t.key).textContent = "Updating…";
       try { await invoke("provider_update", { key: t.key }); cell(t.key).textContent = "Done"; tools = tools.filter((x) => x !== t); }
-      catch (err) { failed = true; cell(t.key).innerHTML = `${I.close} Failed`; cell(t.key).title = String(err); }
+      catch (err) { failed = true; cell(t.key).textContent = "Failed"; why(`${PROVIDERS[t.key]?.label ?? t.key}: ${err}`); }
     }
     badge();
     // the app goes last because installing it restarts the window
     if (app && !failed) {
       cell("app").textContent = "Downloading…";
-      try { await invoke("update_install"); } catch (err) { failed = true; cell("app").textContent = "Failed"; cell("app").title = String(err); }
+      try { await invoke("update_install"); } catch (err) { failed = true; cell("app").textContent = "Failed"; why(`Harnesser: ${err}`); }
     }
     go.textContent = failed ? "Some failed" : "Done";
   });

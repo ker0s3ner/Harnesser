@@ -4,13 +4,13 @@ use serde::Serialize;
 use std::{fs, io::Write, path::PathBuf};
 use crate::procs::home;
 
-fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     std::env::var_os("AITERM_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config/aiterm"))
 }
 
 #[tauri::command]
 pub fn store_read(name: String) -> Result<String, String> {
-    if !["desktop.json", "workspace.json", "state.json", "memory/facts.md", "background.txt"].contains(&name.as_str()) {
+    if !["desktop.json", "workspace.json", "state.json", "tasks.json", "memory/facts.md", "background.txt"].contains(&name.as_str()) {
         return Err("not a store file".into());
     }
     Ok(fs::read_to_string(dir().join(name)).unwrap_or_default())
@@ -18,7 +18,7 @@ pub fn store_read(name: String) -> Result<String, String> {
 
 #[tauri::command]
 pub fn store_write(name: String, text: String) -> Result<(), String> {
-    if !["desktop.json", "workspace.json", "memory/facts.md", "background.txt"].contains(&name.as_str()) { return Err("read only".into()); }
+    if !["desktop.json", "workspace.json", "tasks.json", "memory/facts.md", "background.txt"].contains(&name.as_str()) { return Err("read only".into()); }
     let path = dir().join(&name);
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("tmp"); // write then rename, so a crash can't truncate the file

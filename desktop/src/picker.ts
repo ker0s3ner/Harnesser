@@ -1,4 +1,4 @@
-// The model menu: one row per model, an effort slider under the selected one.
+// The model menu: one row per model. The thinking level is chosen in the message box.
 import { buddy } from "./buddies";
 import { dialog } from "./menu";
 import { esc } from "./md";
@@ -18,6 +18,9 @@ export const modelName = (p: string, m: string) => known[`${p}/${m}`]?.[1] ?? (m
 /** The effort levels a model accepts; none for tools that ignore effort. */
 export const effortsFor = (p: string, m: string): string[] =>
   known[`${p}/${m}`]?.[2] ?? (["claude", "codex", "opencode"].includes(p) ? EFFORTS : []);
+/** Models a subscription doesn't cover. Ones that have refused for lack of credits are remembered too. */
+export const needsCredits = (p: string, m: string) =>
+  (p === "claude" && m.includes("fable")) || (p === "opencode" && m.startsWith("opencode/") && !/-free$|big-pickle$/.test(m)) || state.settings.paid.includes(`${p}/${m}`);
 export const cap = (e: string) => (e === "xhigh" ? "XHigh" : e ? e[0].toUpperCase() + e.slice(1) : "Default");
 
 export async function modelPicker(chat: Chat, anchor: Element | null, done: () => void) {
@@ -43,16 +46,11 @@ export async function modelPicker(chat: Chat, anchor: Element | null, done: () =
   let index = 0;
   const opts = () => Array.from(list.querySelectorAll<HTMLElement>(".opt:not(.off)"));
   const mark = () => opts().forEach((o, i) => { o.classList.toggle("sel", i === index); if (i === index) o.scrollIntoView({ block: "nearest" }); });
-  const slider = () => {
-    const steps = effortsFor(chat.provider, chat.model);
-    if (steps.length < 2) return "";
-    const at = chat.effort && steps.includes(chat.effort) ? steps.indexOf(chat.effort) : Math.floor((steps.length - 1) / 2);
-    return `<div class="effortbar"><input type="range" min="0" max="${steps.length - 1}" step="1" value="${at}" aria-label="Effort"></div>`;
-  };
   const row = (p: string, m: string, text: string) => {
     const current = p === chat.provider && m === chat.model, out = exhausted(p);
-    return `<div class="opt ${current ? "current" : ""} ${out ? "off" : ""}" data-p="${p}" data-m="${esc(m)}">${buddy(p)}<span>${esc(text)}</span>` +
-      `${current && effortsFor(p, m).length ? `<em>${cap(chat.effort)}</em>` : ""}${current ? '<b class="tick">✓</b>' : ""}</div>` + (current && !out ? slider() : "");
+    const paid = needsCredits(p, m);
+    return `<div class="opt ${current ? "current" : ""} ${out ? "off" : ""} ${paid ? "paid" : ""}" data-p="${p}" data-m="${esc(m)}"${paid ? ' title="Not part of a subscription: needs paid credits or an API key"' : ""}>${buddy(p)}<span>${esc(text)}</span>` +
+      `${paid ? '<i class="token">Credits</i>' : ""}${current && effortsFor(p, m).length ? `<em data-level="${chat.effort}">${cap(chat.effort)}</em>` : ""}${current ? '<b class="tick">✓</b>' : ""}</div>`;
   };
   const draw = () => {
     const words = input.value.toLowerCase().split(/\s+/);
@@ -80,12 +78,6 @@ export async function modelPicker(chat: Chat, anchor: Element | null, done: () =
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); index = Math.max(0, Math.min(opts().length - 1, index + (e.key === "ArrowDown" ? 1 : -1))); mark(); }
     if (e.key === "Enter") choose(opts()[index]);
-  });
-  list.addEventListener("input", (e) => {
-    const range = e.target as HTMLInputElement;
-    chat.effort = effortsFor(chat.provider, chat.model)[+range.value];
-    list.querySelector(".opt.current em")!.textContent = cap(chat.effort);
-    save(); done(); ui.refresh();
   });
   list.addEventListener("click", (e) => choose((e.target as HTMLElement).closest<HTMLElement>(".opt")));
   draw();

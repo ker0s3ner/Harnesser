@@ -4,11 +4,12 @@ import { Terminal } from "@xterm/xterm";
 import { invoke, offPty, onNav, onPty, uid } from "./api";
 import { ChatView, git, running } from "./chat";
 import { I } from "./icons";
+import { badge, Source } from "./sources";
 import { esc, render } from "./md";
-import { contexts, Item, menuAt } from "./menu";
+import { confirmBox, contexts, Item, menuAt } from "./menu";
 import { Chat, env, newChat, shortPath, state, ui } from "./state";
 
-export type Kind = "sim" | "changes" | "browser" | "files" | "terminal" | "chat" | "tasks" | "preview";
+export type Kind = "sim" | "changes" | "browser" | "files" | "terminal" | "chat" | "tasks" | "preview" | "sources";
 type Tab = { id: string; kind: Kind; title: string; el: HTMLElement; close(): void; sync?(): void; focus?(): void };
 
 export const KINDS: { kind: Kind; label: string; icon: string; key?: string }[] = [
@@ -28,7 +29,7 @@ export let shortcutFor: (action: string) => string = () => "";
 export function setup(chat: () => Chat, shortcut: (a: string) => string) { current = chat; shortcutFor = shortcut; }
 
 const root = () => document.getElementById("panel")!;
-const kinds = () => KINDS.filter((k) => k.kind !== "sim" || env.os === "macos");
+const kinds = () => KINDS.filter((k) => k.kind !== "sim" || env.bins.includes("simctl"));
 
 export function toggle(open = !panel.open) {
   panel.open = open;
@@ -46,12 +47,12 @@ export function draw() {
     el.querySelector(".resize")!.addEventListener("mousedown", (e) => drag(e as MouseEvent));
   }
   el.querySelector(".tabs")!.innerHTML = panel.tabs.map((t) => `<div class="tab ${t === panel.active ? "on" : ""}" data-id="${t.id}">
-    ${KINDS.find((k) => k.kind === t.kind)?.icon ?? I.eye}<span>${esc(t.title)}</span><button title="Close">${I.close}</button></div>`).join("");
+    ${KINDS.find((k) => k.kind === t.kind)?.icon ?? (t.kind === "sources" ? I.globe : I.eye)}<span>${esc(t.title)}</span><button title="Close">${I.close}</button></div>`).join("");
   el.querySelectorAll<HTMLElement>(".tab").forEach((tabEl) => {
     const tab = panel.tabs.find((t) => t.id === tabEl.dataset.id)!;
-    tabEl.addEventListener("click", (e) => ((e.target as HTMLElement).closest("button") ? close(tab) : select(tab)));
+    tabEl.addEventListener("click", (e) => ((e.target as HTMLElement).closest("button") ? askClose(tab) : select(tab)));
     contexts.set(tabEl, () => [
-      { label: "Close", run: () => close(tab) },
+      { label: "Close", run: () => askClose(tab) },
       { label: "Close others", disabled: panel.tabs.length < 2, run: () => [...panel.tabs].forEach((t) => t !== tab && close(t)) },
     ]);
   });
@@ -66,6 +67,10 @@ export function draw() {
 export function sync() { for (const t of panel.tabs) t.sync?.(); }
 
 function select(tab: Tab) { panel.active = tab; draw(); tab.focus?.(); }
+
+async function askClose(tab: Tab) {
+  if (tab.kind !== "terminal" || !state.settings.confirmTerminal || (await confirmBox("Close this terminal?", "Anything still running in it is stopped.", "Close"))) close(tab);
+}
 
 export function close(tab: Tab) {
   const i = panel.tabs.indexOf(tab);
@@ -123,7 +128,7 @@ export function openTerminal(cwd: string, command = "") {
   const t = add("terminal", command ? command.split(" ")[0] : "Terminal");
   const css = getComputedStyle(document.body);
   const term = new Terminal({
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: state.settings.termFontSize, cursorBlink: true, scrollback: 5000,
+    fontFamily: (state.settings.monoFont ? `"${state.settings.monoFont}", ` : "") + "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: state.settings.termFontSize, cursorBlink: true, scrollback: 5000,
     theme: { background: css.getPropertyValue("--bg").trim(), foreground: css.getPropertyValue("--text").trim(),
              cursor: css.getPropertyValue("--accent").trim(), selectionBackground: "#88888855" },
   });
@@ -370,6 +375,16 @@ async function openSim() {
   t.close = () => { closed = true; clearTimeout(timer); };
   await refresh();
   tick();
+}
+
+/** What a reply cites, with its pictures. */
+export function openSources(list: Source[], images: { src: string; alt: string }[]) {
+  let t = panel.tabs.find((x) => x.kind === "sources");
+  if (!t) t = add("sources", "Sources");
+  else { if (!panel.open) toggle(true); select(t); }
+  t.el.innerHTML = `<div class="scroll">${images.length ? `<div class="gallery">${images.map((i) => `<figure><img src="${esc(i.src)}" alt="${esc(i.alt)}"><figcaption>${esc(i.alt)}</figcaption></figure>`).join("")}</div>` : ""}
+    <h3>Sources</h3>${list.map((s) => `<button class="source" data-url="${esc(s.url)}">${badge(s.site)}<span><small>${esc(s.site)}</small><b>${esc(s.title)}</b></span></button>`).join("")}</div>`;
+  t.el.querySelectorAll<HTMLElement>(".source").forEach((b) => b.addEventListener("click", () => ui.browser(b.dataset.url!)));
 }
 
 /** HTML from a reply, run in a sandboxed frame with no access to the app. */

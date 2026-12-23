@@ -6,9 +6,13 @@ import { esc } from "./md";
 import { ask, confirmBox, dialog } from "./menu";
 import { PROVIDERS } from "./providers";
 import { checkForUpdates } from "./updates";
-import { pickFolder } from "./projects";
+import { trackerStatus } from "./pages";
+import { pickFolder, projectDialog } from "./projects";
+import { applySeason } from "./season";
+import { models } from "./modelsview";
+import { download } from "./voice";
 import { applyBackground, BACKGROUNDS, cssFor, hasPicture, setPicture } from "./background";
-import { editNodes, env, facts, importTerminalChats, installed, nodes, removeFact, save, shortPath, state, Settings, ui, usable } from "./state";
+import { DEFAULT_SETTINGS, editNodes, env, foldersOf, facts, importTerminalChats, installed, nodes, removeFact, save, shortPath, state, Settings, ui, usable } from "./state";
 
 export const ACTIONS: Record<string, [string, string]> = {
   new: ["New chat", "mod+n"], sidebar: ["Toggle sidebar", "mod+b"], panel: ["Toggle side panel", "mod+\\"],
@@ -28,9 +32,16 @@ export function applyLook() {
   const dark = s.theme === "dark" || (s.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.body.dataset.theme = dark ? "dark" : "light";
   document.body.classList.toggle("compact", s.compact);
+  document.body.classList.toggle("wrap", s.wrap);
+  const root = document.documentElement.style;
+  s.uiFont ? root.setProperty("--ui-font", `"${s.uiFont}", system-ui, sans-serif`) : root.removeProperty("--ui-font");
+  s.monoFont ? root.setProperty("--mono-font", `"${s.monoFont}", ui-monospace, monospace`) : root.removeProperty("--mono-font");
+  root.setProperty("--mono-size", s.monoSize + "px");
+  root.setProperty("--side", s.sideWidth + "px");
   document.documentElement.style.setProperty("--accent", s.accent);
   document.documentElement.style.setProperty("--fs", s.fontSize + "px");
   applyBackground();
+  applySeason();
 }
 
 export const INSTALL: Record<string, [string, string]> = {
@@ -42,8 +53,18 @@ export const INSTALL: Record<string, [string, string]> = {
 const PASTE_PROMPT = "List everything you remember about me: who I am, my preferences, my projects, and corrections I've given you. One fact per line, no commentary. Leave out passwords, keys and other secrets.";
 const SECRET = /(sk-[\w-]{16,}|gh[pousr]_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY|(password|passwd|api[_-]?key|token|secret)\s*[:=]\s*\S+)/i;
 
-const TABS = [["general", "General"], ["appearance", "Appearance"], ["providers", "Providers"], ["chat", "Chat"], ["memory", "Memory"],
-  ["rules", "Rules"], ["permissions", "Permissions"], ["terminal", "Terminal"], ["browser", "Browser"], ["shortcuts", "Shortcuts"], ["data", "Data"], ["about", "About"]];
+const GROUPS: [string, [string, string, string][]][] = [
+  ["", [["general", "General", "gear"], ["appearance", "Appearance", "eye"], ["chat", "Chat", "chat"], ["shortcuts", "Keybindings", "tasks"]]],
+  ["Agents", [["providers", "Providers", "shield"], ["models", "Models", "file"], ["voice", "Voice", "mic"], ["memory", "Memory", "memory"], ["rules", "Rules", "note"], ["permissions", "Permissions", "shield"], ["terminal", "Terminal", "terminal"], ["browser", "Browser", "globe"]]],
+  ["Code", [["projects", "Projects", "folder"], ["source", "Source control", "branch"]]],
+  ["", [["data", "Maintenance", "retry"], ["about", "About", "note"], ["archive", "Archive", "file"]]],
+];
+const TABS = GROUPS.flatMap(([, tabs]) => tabs);
+const FONTS = ["Helvetica Neue", "Avenir Next", "Verdana", "Georgia", "Segoe UI"], MONOS = ["SF Mono", "Menlo", "Monaco", "Courier New", "Consolas"];
+const SOURCES: [string, string, string, [string, string, string][]][] = [
+  ["github", "GitHub", "Uses the GitHub command line tool. Sign in with gh auth login.", []],
+  ["gitlab", "GitLab", "A personal access token with the read_api scope.", [["host", "https://gitlab.com", "text"], ["token", "Access token", "password"]]],
+];
 
 const field = (title: string, help: string, control: string) =>
   `<div class="field"><div><b>${title}</b>${help ? `<p>${help}</p>` : ""}</div>${control}</div>`;
@@ -73,12 +94,31 @@ let openDialog: HTMLElement | null = null;
 
 export function preferences(tab = "general") {
   if (openDialog?.isConnected) openDialog.parentElement!.remove();
-  const d = dialog(`<nav><h3>Settings</h3>${TABS.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join("")}</nav>
-    <section></section><button class="icon close" title="Close">${I.close}</button>`, "prefs");
+  const d = dialog(`<nav><input type="search" placeholder="Search settings" spellcheck="false">${GROUPS.map(([g, tabs], i) =>
+      `${g ? `<h4>${g}</h4>` : i ? "<h4>&nbsp;</h4>" : ""}${tabs.map(([k, l, icon]) => `<button data-tab="${k}">${I[icon as keyof typeof I]}<span>${l}</span></button>`).join("")}`).join("")}</nav>
+    <div class="main"><header class="bar"><span class="crumb">Settings</span><i>/</i><span id="where"></span><span class="grow"></span>
+      <button data-defaults>Restore defaults</button><button class="icon close" title="Close">${I.close}</button></header><section></section></div>`, "full prefs");
   openDialog = d.el;
   const page = d.el.querySelector("section")!;
   d.el.querySelector(".close")!.addEventListener("click", d.close);
   d.el.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab!)));
+  // search looks through every page's labels, not just the page names
+  const words: Record<string, string> = { general: "start folder assistant notifications sidebar confirmations delete order", appearance: "theme accent font size wrap compact background wallpaper",
+    chat: "name enter send tool calls", shortcuts: "keyboard shortcuts keys", providers: "claude codex gemini opencode ollama sign in model update", memory: "facts import remember",
+    rules: "instructions", permissions: "bypass sandbox yolo", terminal: "text size", browser: "search engine home page", projects: "folders", source: "github gitlab token issues pull requests",
+    data: "export import delete chats", models: "ollama hugging face download gguf local", voice: "dictation microphone speech whisper language", about: "version updates", archive: "archived chats restore" };
+  d.el.querySelector<HTMLInputElement>("nav input")!.addEventListener("input", (e) => {
+    const q = (e.target as HTMLInputElement).value.trim().toLowerCase();
+    d.el.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) => { b.hidden = !!q && !`${b.textContent} ${words[b.dataset.tab!]}`.toLowerCase().includes(q); });
+    d.el.querySelectorAll<HTMLElement>("nav h4").forEach((h) => { h.hidden = !!q; });
+  });
+  d.el.querySelector("[data-defaults]")!.addEventListener("click", async () => {
+    if (!(await confirmBox("Restore default settings?", "Chats, projects, memory and connections are kept.", "Restore"))) return;
+    const { onboarded, folded, instructions, prices } = state.settings;
+    state.settings = { ...DEFAULT_SETTINGS(), onboarded, folded, instructions, prices };
+    changed();
+    show(tab);
+  });
 
   const changed = () => { save(); applyLook(); redraw(); ui.refresh(); };
 
@@ -86,17 +126,35 @@ export function preferences(tab = "general") {
     tab = name;
     d.el.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", (b as HTMLElement).dataset.tab === name));
     const s = state.settings;
-    let html = `<h2>${TABS.find(([k]) => k === name)![1]}</h2>`;
+    d.el.querySelector("#where")!.textContent = TABS.find(([k]) => k === name)![1];
+    let html = "";
     if (name === "general") html +=
       field("Start in", "Code groups chats by project and folder. Chat is a plain list.", select("mode", [["code", "Code"], ["chat", "Chat"]])) +
       field("Default folder", "Where chats without a project run.", `<button id="homepick">${esc(shortPath(s.home || env.home))}</button>`) +
       field("Default assistant", "", select("provider", usable().map((p) => [p.key, p.label]))) +
-      field("Setup", "Go through the welcome steps again.", `<button id="setup">Run setup</button>`);
+      field("Setup", "Go through the welcome steps again.", `<button id="setup">Run setup</button>`) +
+      `<h3>Notifications</h3>` +
+      field("System notifications", "Tell you when a reply finishes while Harnesser is in the background.", toggle("notify")) +
+      field("In-app notifications", "Show a note when another chat finishes while you're here.", toggle("toasts")) +
+      `<h3>Sidebar</h3>` +
+      [["prs", "Pull requests"], ["issues", "Issues"], ["tasks", "Tasks"], ["usage", "Usage"]].map(([k, l]) => field(`${l} button`, "In the bottom bar.", `<button class="switch ${s.hideNav.includes(k) ? "" : "on"}" data-nav="${k}"></button>`)).join("") +
+      field("Project order", "", select("projectOrder", [["name", "As created"], ["recent", "Last used"]])) +
+      `<h3>Confirmations</h3>` +
+      field("Delete confirmation", "Ask before deleting a chat.", toggle("confirmDelete")) +
+      field("Terminal close confirmation", "Ask before closing a terminal and stopping what runs in it.", toggle("confirmTerminal"));
     if (name === "appearance") html +=
       field("Theme", "", select("theme", [["system", "Match system"], ["dark", "Dark"], ["light", "Light"]])) +
       field("Accent colour", "", `<input type="color" data-set="accent" value="${esc(s.accent)}">`) +
       field("Text size", "", select("fontSize", [["13", "Small"], ["14", "Default"], ["15", "Large"], ["16", "Larger"]])) +
       field("Compact lists", "Tighter rows in the sidebar.", toggle("compact")) +
+      `<h3>Typography</h3>` +
+      field("Interface font", "Everything outside code and the terminal.", select("uiFont", [["", "System"], ...FONTS.map((f) => [f, f] as [string, string])])) +
+      `<div class="sample">Fix the flaky test and line up the header before shipping.</div>` +
+      field("Monospace font", "Code blocks and new terminals.", select("monoFont", [["", "System"], ...MONOS.map((f) => [f, f] as [string, string])])) +
+      field("Monospace size", "", select("monoSize", [["11", "11 px"], ["12.5", "12.5 px"], ["13", "13 px"], ["14", "14 px"], ["16", "16 px"]])) +
+      `<pre class="sample">function greet(name: string) {\n  return \`Hello, \${name}\`; // 0O 1lI\n}</pre>` +
+      field("Word wrap", "Wrap long lines in code blocks.", toggle("wrap")) +
+      field("Season", "A sun, falling leaves, snow or grass. Automatic follows the date (northern hemisphere).", select("season", [["auto", "Automatic"], ["spring", "Spring"], ["summer", "Summer"], ["autumn", "Autumn"], ["winter", "Winter"], ["off", "Off"]])) +
       `<h3>Background</h3><div class="swatches">${[...BACKGROUNDS, ["color", "Colour"], ["image", "Your picture"]].map(([k, l]) =>
         `<button class="swatch ${s.bg === k ? "on" : ""}" data-bg="${k}" style="background-image:${esc(cssFor(k))}"><span>${l}</span></button>`).join("")}</div>
       <input type="file" id="picture" accept="image/*" hidden>` +
@@ -114,7 +172,7 @@ export function preferences(tab = "general") {
                  : `<button data-copy="${esc(INSTALL[p.key][0])}">Copy install ${INSTALL[p.key][0].startsWith("http") ? "link" : "command"}</button>`}</div>
           ${have && on ? `<div class="field"><div><b>Default model</b></div><select data-model><option value="">Default</option></select></div>` : ""}
           ${p.local ? `<div class="field"><div><b>Server address</b></div>${text(p.key as "ollama" | "lmstudio")}</div>` : ""}</div>`;
-      }).join("");
+      }).join("") + field("Updates", "Looks for newer versions of the tools and of Harnesser.", `<button id="check">Check for updates</button>`);
     if (name === "chat") html +=
       field("Name chats automatically", "Claude, Codex, Ollama and LM Studio write a short title after the first reply. It uses a little of your allowance.", toggle("autoName")) +
       field("Enter sends", "Off: ⌘/Ctrl+Enter sends and Enter adds a line.", toggle("enterSends")) +
@@ -145,6 +203,34 @@ export function preferences(tab = "general") {
     if (name === "shortcuts") html += `<p class="none">Click a shortcut, then press the new keys. Esc cancels.</p>` +
       Object.entries(ACTIONS).map(([a, [label]]) => field(label, "", `<button class="key" data-key="${a}">${esc(pretty(combo(a)))}</button>`)).join("") +
       `<div class="row"><button id="resetkeys">Reset shortcuts</button></div>`;
+    if (name === "projects") {
+      const all = Object.values(nodes).filter((n) => n.kind === "project");
+      html += all.map((n) => field(esc(n.name), esc(foldersOf(n).map(shortPath).join(", ") || "No folder"), `<button data-project="${n.id}">Project settings</button>`)).join("") +
+        `<div class="row"><button class="primary" id="addproject">New project</button></div>`;
+    }
+    if (name === "source") {
+      const status = await trackerStatus();
+      html += `<p class="none">Tokens are stored in your system keychain and only sent to the service they belong to.</p>` + SOURCES.map(([k, label, help, inputs]) => {
+        const on = status[k];
+        const state = on ? (k === "github" ? `Signed in as ${esc(on)}` : `Connected to ${esc(on)}`) : k !== "github" ? "Not connected" : on === "" ? "Not signed in" : "gh is not installed";
+        return `<div class="card" data-source="${k}"><div class="head"><b>${label}</b><small>${state}</small><span class="grow"></span>
+          ${k === "github" ? (on === "" ? `<button data-run="gh auth login">Sign in</button>` : "") : on && inputs.length ? `<button data-forget-source>Disconnect</button>` : ""}</div>
+          <p class="none">${help}</p>${!on && inputs.length ? `<div class="connect">${inputs.map(([f, hint, type]) => `<input type="${type}" data-field="${f}" placeholder="${hint}" spellcheck="false" autocomplete="off">`).join("")}<button class="primary" data-connect-source>Connect</button></div>` : ""}</div>`;
+      }).join("");
+    }
+    if (name === "models") html += `<div id="models"></div>`;
+    if (name === "voice") {
+      const ready = await invoke<boolean>("voice_ready").catch(() => false);
+      html += field("Speech model", "Whisper large-v3-turbo, running on this computer. Your voice is never sent anywhere.", ready ? "<b>Ready</b>" : `<button class="primary" id="getvoice">Download 574 MB</button>`) +
+        field("Language", "Automatic works for most people.", select("voiceLang", [["", "Automatic"], ["en", "English"], ["lt", "Lithuanian"], ["de", "German"], ["fr", "French"], ["es", "Spanish"], ["pl", "Polish"], ["ru", "Russian"], ["uk", "Ukrainian"], ["ja", "Japanese"], ["zh", "Chinese"]])) +
+        field("Words to know", "Names and jargon you say often, so they're spelled right.", text("voiceWords", "Harnesser, Tauri, …")) +
+        field("Remove ums and uhs", "", toggle("voiceTidy"));
+    }
+    if (name === "archive") {
+      const old = state.chats.filter((c) => c.archived);
+      html += old.map((c) => field(esc(c.title), new Date(c.updated).toLocaleDateString(), `<span><button data-restore="${c.id}">Restore</button> <button data-destroy="${c.id}">Delete</button></span>`)).join("")
+        || '<p class="none">Nothing archived. Right-click a chat and choose Archive.</p>';
+    }
     if (name === "data") html +=
       field("Chats", `${state.chats.filter((c) => c.messages.length).length} saved. Shared folder: ~/.config/aiterm`, `<button id="export">Copy all as JSON</button>`) +
       field("Terminal version", "Bring over chats made in the terminal app.", `<button id="reimport">Import chats</button>`) +
@@ -155,12 +241,26 @@ export function preferences(tab = "general") {
     if (tab !== name) return;
     page.innerHTML = html;
     page.scrollTop = 0;
+    // neighbouring rows share one card
+    let card: HTMLElement | null = null;
+    for (const el of [...page.children] as HTMLElement[]) {
+      if (!el.classList.contains("field")) { card = null; continue; }
+      if (!card) { card = document.createElement("div"); card.className = "setgroup"; el.before(card); }
+      card.appendChild(el);
+    }
     bind(name);
   };
 
   const bind = (name: string) => {
     const s = state.settings;
     const on = (sel: string, type: string, fn: (el: any) => void) => page.querySelectorAll<HTMLElement>(sel).forEach((el) => el.addEventListener(type, () => fn(el)));
+    const box = page.querySelector<HTMLElement>("#models");
+    if (box) void models(box, () => ui.browser("https://ollama.com/download"), () => { d.close(); ui.terminal(env.home, "ollama serve"); });
+    on("#getvoice", "click", async (el) => {
+      el.disabled = true;
+      try { await download((done) => (el.textContent = `Downloading… ${Math.round(done * 100)}%`)); show(name); }
+      catch (e) { el.textContent = String(e); el.disabled = false; }
+    });
     on("[data-toggle]", "click", (el) => { const k = el.dataset.toggle as "yolo"; s[k] = !s[k]; el.classList.toggle("on", s[k]); changed(); });
     on("[data-set]", "change", (el) => {
       const k = el.dataset.set as keyof Settings;
@@ -197,6 +297,27 @@ export function preferences(tab = "general") {
         show(name);
       };
       addEventListener("keydown", catcher, true);
+    });
+    on("[data-nav]", "click", (el) => {
+      const k = el.dataset.nav;
+      s.hideNav = s.hideNav.includes(k) ? s.hideNav.filter((x) => x !== k) : [...s.hideNav, k];
+      el.classList.toggle("on", !s.hideNav.includes(k));
+      changed();
+    });
+    on("[data-project]", "click", (el) => { d.close(); projectDialog(nodes[el.dataset.project]); });
+    on("#addproject", "click", () => { d.close(); projectDialog(); });
+    on("[data-connect-source]", "click", async (el) => {
+      const card = el.closest("[data-source]") as HTMLElement;
+      const get = (f: string) => card.querySelector<HTMLInputElement>(`[data-field="${f}"]`)?.value.trim() ?? "";
+      try { await invoke("tracker_save", { kind: card.dataset.source, host: get("host"), token: get("token") }); show(name); }
+      catch (e) { card.querySelector("small")!.textContent = String(e); }
+    });
+    on("[data-forget-source]", "click", async (el) => { await invoke("tracker_forget", { kind: el.closest("[data-source]").dataset.source }).catch(() => {}); show(name); });
+    on("[data-restore]", "click", (el) => { const c = state.chats.find((c) => c.id === el.dataset.restore); if (c) c.archived = false; changed(); show(name); });
+    on("[data-destroy]", "click", async (el) => {
+      if (!(await confirmBox("Delete this chat?", "This can't be undone."))) return;
+      state.chats = state.chats.filter((c) => c.id !== el.dataset.destroy);
+      changed(); show(name);
     });
     on("#setup", "click", () => { d.close(); dispatchEvent(new Event("setup")); });
     const choosePicture = () => page.querySelector<HTMLInputElement>("#picture")!.click();

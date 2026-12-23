@@ -1,0 +1,3 @@
+# whisper.cpp must not be tuned to the CPU of whatever machine built the release
+[env]
+GGML_NATIVE = "OFF"

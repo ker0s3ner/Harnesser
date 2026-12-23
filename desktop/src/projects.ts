@@ -3,7 +3,7 @@ import { invoke } from "./api";
 import { I } from "./icons";
 import { esc } from "./md";
 import { confirmBox, dialog } from "./menu";
-import { addNode, editNodes, foldersOf, Node, removeNode, save, shortPath, state, ui } from "./state";
+import { addNode, editNodes, foldersOf, Node, nodes, removeNode, save, shortPath, state, ui } from "./state";
 
 export const pickFolder = () => invoke<string | null>("pick_folder");
 export const folderName = (path: string) => path.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || path;
@@ -13,6 +13,8 @@ export function projectDialog(project?: Node, parent: string | null = null) {
   const d = dialog(`<header><h2>${project ? "Project settings" : "Create project"}</h2><button class="icon" data-close title="Close">${I.close}</button></header>
     ${project ? "" : "<label>Project name</label>"}<div class="named">${I.folder}<input spellcheck="false" placeholder="Seed catalogue" value="${esc(project?.name ?? "")}"></div>
     <label>Source folders</label><div class="folders"></div>
+    <label>Inside</label><select class="inside"><option value="">Top level</option>${Object.values(nodes).filter((n) => n.kind === "section" || n.kind === "sub")
+      .map((n) => `<option value="${n.id}" ${n.id === (project?.parent ?? parent) ? "selected" : ""}>${esc(n.name)}</option>`).join("")}</select>
     <footer>${project ? '<button class="danger-soft" data-remove>Remove local project</button>' : ""}<span></span>
       ${project ? '<button data-close>Cancel</button>' : ""}<button class="primary" data-save>${project ? "Save" : "Create project"}</button></footer>`, "sheet-dialog");
   const q = <T extends HTMLElement = HTMLElement>(s: string) => d.el.querySelector<T>(s)!;
@@ -29,8 +31,9 @@ export function projectDialog(project?: Node, parent: string | null = null) {
   const store = async () => {
     const title = (name.value.trim() || (folders[0] ? folderName(folders[0]) : "")).replace(/\//g, "-");
     if (!title) return name.focus();
+    parent = q<HTMLSelectElement>(".inside").value || null;
     const id = project?.id ?? (await addNode("project", title, parent, folders[0] ?? ""));
-    await editNodes((all) => { if (all[id]) Object.assign(all[id], { name: title, path: folders[0] ?? "", folders }); });
+    await editNodes((all) => { if (all[id]) Object.assign(all[id], { name: title, parent, path: folders[0] ?? "", folders }); });
     if (parent) state.settings.folded[parent] = false;
     state.settings.folded[id] = false;
     save();

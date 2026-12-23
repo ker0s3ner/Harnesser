@@ -5,6 +5,7 @@ export type Ev =
   | { kind: "session"; id: string }
   | { kind: "text"; text: string }
   | { kind: "tool"; text: string }
+  | { kind: "phase"; text: string }
   | { kind: "limits"; windows: Record<string, { utilization?: number; resetsAt?: number }> }
   | { kind: "usage"; input: number; output: number; cost?: number }
   | { kind: "error"; text: string };
@@ -15,6 +16,7 @@ export type Turn = {
   prompt: string; model: string; effort: string; session: string; cwd: string; yolo: boolean;
   memory: string; images: { path: string; data: string; mime: string }[];
   urls: { ollama: string; lmstudio: string };
+  guide?: string; // how to write for this app
   oneShot?: boolean; // a throwaway request (chat titles): no tools, nothing kept
 };
 
@@ -34,7 +36,10 @@ const short = (name: string, input: any): string => {
   return name;
 };
 const json = (s: string): any => { try { return JSON.parse(s); } catch { return null; } };
-const withMemory = (t: Turn) => (t.memory && !t.session ? `${t.memory}\n\n---\n\n${t.prompt}` : t.prompt);
+const withMemory = (t: Turn) => {
+  const first = t.session ? "" : [t.guide, t.memory].filter(Boolean).join("\n\n");
+  return first ? `${first}\n\n---\n\n${t.prompt}` : t.prompt;
+};
 
 /** Spawn a CLI and feed each JSON line to `line`. */
 function cli(bin: string, args: string[], stdin: string, cwd: string, emit: (e: Ev) => void,
@@ -69,14 +74,18 @@ const claude: Provider = {
     args.push(...(t.yolo ? ["--dangerously-skip-permissions"] : ["--permission-mode", "acceptEdits"]));
     if (t.session) args.push("--resume", t.session);
     if (t.oneShot) args.push("--tools", "", "--no-session-persistence");
+    else if (!t.yolo) args.push("--allowedTools", "WebSearch"); // searching reads the web and changes nothing
+    if (t.guide) args.push("--append-system-prompt", t.guide);
     const content = [
       ...t.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.data } })),
-      { type: "text", text: withMemory(t) },
+      { type: "text", text: withMemory({ ...t, guide: "" }) },
     ];
     let done = false;
     return cli("claude", args, JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n", t.cwd, emit, (e) => {
       if (e.type === "system" && e.subtype === "init") emit({ kind: "session", id: e.session_id });
       else if (e.type === "stream_event" && e.event?.delta?.type === "text_delta") emit({ kind: "text", text: e.event.delta.text });
+      else if (e.type === "stream_event" && (e.event?.content_block?.type === "thinking" || e.event?.type === "message_start")) emit({ kind: "phase", text: "Thinking" });
+      else if (e.type === "stream_event" && e.event?.content_block?.type === "tool_use") emit({ kind: "phase", text: "Working" });
       else if (e.type === "assistant") {
         for (const b of e.message?.content ?? []) if (b.type === "tool_use") emit({ kind: "tool", text: short(b.name, b.input) });
       } else if (e.type === "rate_limit_event") {
@@ -117,6 +126,7 @@ const codex: Provider = {
     return cli("codex", args, withMemory(t), t.cwd, emit, (e) => {
       const it = e.item ?? {};
       if (e.type === "thread.started") emit({ kind: "session", id: e.thread_id });
+      else if (e.type === "item.started") emit({ kind: "phase", text: it.type === "reasoning" ? "Thinking" : "Working" });
       else if (e.type === "item.completed") {
         if (it.type === "agent_message") emit({ kind: "text", text: it.text + "\n\n" });
         else if (it.type === "command_execution") emit({ kind: "tool", text: short("shell", it) });
@@ -263,7 +273,8 @@ function local(key: "ollama" | "lmstudio", label: string, color: string, bin: st
         user.content = [...t.images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.data}` } })),
                         { type: "text", text: t.prompt }];
       }
-      const messages = [...(t.memory ? [{ role: "system", content: t.memory }] : []), user];
+      const system = [t.guide, t.memory].filter(Boolean).join("\n\n");
+      const messages = [...(system ? [{ role: "system", content: system }] : []), user];
       const body = JSON.stringify({ model: t.model, messages, stream: true });
       let got = false, failed = false, stopped = false;
       const done = new Promise<void>((resolve) => {

@@ -8,9 +8,11 @@ import { I } from "./icons";
 import { closeMenus, contexts, dialog, Item, menuAt, openMenu } from "./menu";
 import * as side from "./panel";
 import { loadPicture } from "./background";
+import { boardPage } from "./board";
+import { walker } from "./buddies";
 import { onboarding } from "./onboarding";
-import { githubPage, usagePage } from "./pages";
-import { projectDialog } from "./projects";
+import { githubPage } from "./pages";
+import { usagePage } from "./usageview";
 import { showUpdates, watchForUpdates } from "./updates";
 import { loadCatalog, modelPicker } from "./picker";
 import { refreshUsage } from "./usage";
@@ -22,11 +24,9 @@ import { Chat, chatById, installed, env, load, newChat, save, state, ui, usable 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 let view: ChatView;
 const current = () => view.chat;
-const past: string[] = [], future: string[] = [];
 
-function show(chat: Chat, record = true) {
+function show(chat: Chat) {
   if (view?.chat.id === chat.id) { view.focus(); return; }
-  if (view && record) { past.push(view.chat.id); future.length = 0; }
   view?.destroy();
   view = new ChatView(chat);
   $("#conversation").appendChild(view.el);
@@ -34,21 +34,12 @@ function show(chat: Chat, record = true) {
   view.focus();
 }
 
-function step(from: string[], to: string[]) {
-  let chat: Chat | undefined;
-  while (from.length && !chat) chat = chatById(from.pop()!);
-  if (!chat || !view) return;
-  to.push(view.chat.id);
-  show(chat, false);
-}
-
 let lastActivity = "";
 function refresh() {
   if (!view) return;
   drawSidebar();
+  for (const id of ["prs", "issues", "tasks", "usage"]) $("#" + id).hidden = state.settings.hideNav.includes(id);
   $("#title span").textContent = view.chat.title;
-  $("#back").toggleAttribute("disabled", !past.length);
-  $("#forward").toggleAttribute("disabled", !future.length);
   document.querySelectorAll<HTMLElement>("#mode button").forEach((b) => b.classList.toggle("on", b.dataset.mode === state.settings.mode));
   document.body.classList.toggle("no-sidebar", !state.settings.sidebar);
   const key = [view.chat.id, view.chat.cwd, running.has(view.chat.id)].join();
@@ -60,7 +51,7 @@ function removeChat(chat: Chat) {
   running.get(chat.id)?.stop();
   state.chats = state.chats.filter((c) => c.id !== chat.id);
   side.panel.tabs.filter((t) => t.kind === "chat").forEach(side.close);
-  if (view.chat.id === chat.id) show([...state.chats].sort((a, b) => b.updated - a.updated)[0] ?? newChat(), false);
+  if (view.chat.id === chat.id) show(state.chats.filter((c) => !c.archived).sort((a, b) => b.updated - a.updated)[0] ?? newChat());
   save();
   refresh();
 }
@@ -113,29 +104,35 @@ function shell() {
   $("#app").innerHTML = `
     <aside id="sidebar"><div class="titlebar" data-tauri-drag-region></div>
       <button id="new-chat">${I.plus}<span>New chat</span></button>
-      <button id="new-project">${I.folder}<span>New project</span></button>
       <label id="searchbox">${I.search}<input id="search" placeholder="Search" spellcheck="false"></label>
-      <nav id="tree"></nav>
+      <nav id="tree"></nav><div id="picked" hidden></div>
       <footer><button class="icon" id="prefs" title="Settings">${I.gear}</button><button class="icon" id="prs" title="Pull requests">${I.pr}</button>
-        <button class="icon" id="issues" title="Issues">${I.issue}</button><button class="icon" id="usage" title="Usage">${I.usage}</button>
+        <button class="icon" id="issues" title="Issues">${I.issue}</button><button class="icon" id="tasks" title="Tasks">${I.board}</button><button class="icon" id="usage" title="Usage">${I.usage}</button>
         <span></span><button class="icon" id="updates" hidden>${I.up}<b></b></button></footer></aside>
     <main><header id="head" data-tauri-drag-region><button id="title"><span></span>${I.more}</button></header><div id="conversation"></div></main>
+    <div id="side-grip" title="Drag to resize"></div>
     <aside id="activity" hidden></aside>
     <aside id="panel"></aside>
     <div id="winleft"><button class="icon" id="hide" title="Toggle sidebar">${I.sidebar}</button>
-      <button class="icon" id="back" title="Back">${I.back}</button><button class="icon" id="forward" title="Forward">${I.forward}</button>
       <div id="mode"><button data-mode="chat" title="Chat">${I.chat}</button><button data-mode="code" title="Code">${I.code}</button></div></div>
     <div id="winright"><button class="icon" id="show-activity" title="Activity panel">${I.list}</button><button class="icon" id="show-panel" title="Side panel">${I.panel}</button></div>`;
   $("#new-chat").addEventListener("click", actions.new);
+  const grip = $("#side-grip");
+  grip.addEventListener("pointerdown", (e) => {
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add("dragging");
+    const move = (m: PointerEvent) => { state.settings.sideWidth = Math.round(Math.max(200, Math.min(460, m.clientX))); applyLook(); side.sync(); };
+    const up = () => { grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); document.body.classList.remove("dragging"); save(); };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+  });
   $("#prefs").addEventListener("click", actions.prefs);
   $("#prs").addEventListener("click", () => githubPage("pr", current()));
   $("#issues").addEventListener("click", () => githubPage("issue", current()));
   $("#usage").addEventListener("click", usagePage);
+  $("#tasks").addEventListener("click", boardPage);
   $("#updates").addEventListener("click", showUpdates);
-  $("#new-project").addEventListener("click", () => projectDialog());
   $("#hide").addEventListener("click", actions.sidebar);
-  $("#back").addEventListener("click", () => step(past, future));
-  $("#forward").addEventListener("click", () => step(future, past));
   $("#show-activity").addEventListener("click", actions.activity);
   $("#show-panel").addEventListener("click", actions.panel);
   $("#title").addEventListener("click", () => menuAt($("#title"), chatMenu(current())));
@@ -148,6 +145,7 @@ function shell() {
 async function boot() {
   const started = performance.now();
   const status = (s: string) => ($("#splash p").textContent = s);
+  document.querySelector("#splash .bar")!.insertAdjacentHTML("beforebegin", walker("claude"));
   status("Loading your chats");
   await initEvents();
   await load();
@@ -155,16 +153,17 @@ async function boot() {
   applyLook();
   document.body.classList.add(env.os);
   status("Finding assistants");
-  Object.assign(ui, { show, refresh, modelPicker: (chat: Chat, anchor?: Element) => modelPicker(chat, anchor ?? document.querySelector(".dock .model"), () => { redraw(chat.id); refresh(); }), prefs: (tab?: string) => preferences(tab), browser: side.openBrowser,
-                      preview: side.openPreview, terminal: side.openTerminal });
+  Object.assign(ui, { show, refresh, active: () => view.chat.id, modelPicker: (chat: Chat, anchor?: Element) => modelPicker(chat, anchor ?? document.querySelector(".dock .model"), () => { redraw(chat.id); refresh(); }), prefs: (tab?: string) => preferences(tab), browser: side.openBrowser,
+                      preview: side.openPreview, sources: side.openSources, terminal: side.openTerminal });
   shell();
   side.setup(current, (a) => pretty(combo(a)));
   setupSidebar(() => view?.chat.id ?? "", removeChat);
   side.draw();
-  show([...state.chats].sort((a, b) => b.updated - a.updated)[0] ?? newChat());
+  show(state.chats.filter((c) => !c.archived).sort((a, b) => b.updated - a.updated)[0] ?? newChat());
   // names and effort levels for the composer, and what is left of each plan
   Promise.all([loadCatalog(), refreshUsage()]).then(() => { redraw(view.chat.id); refresh(); });
 
+  addEventListener("draft", (e) => { view.input.value = (e as CustomEvent<string>).detail; view.input.dispatchEvent(new Event("input")); view.focus(); });
   addEventListener("contextmenu", rightClick);
   addEventListener("overlays", side.sync);
   addEventListener("resize", side.sync);
@@ -190,7 +189,7 @@ async function boot() {
   watchForUpdates(() => state.settings.autoUpdate);
 
   // long enough to be seen, never a wait
-  await new Promise((r) => setTimeout(r, Math.max(0, 900 - (performance.now() - started))));
+  await new Promise((r) => setTimeout(r, Math.max(0, 1600 - (performance.now() - started))));
   $("#splash").classList.add("gone");
   setTimeout(() => $("#splash").remove(), 400);
 }

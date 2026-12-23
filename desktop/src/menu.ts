@@ -3,7 +3,7 @@ import { I } from "./icons";
 import { esc } from "./md";
 
 export type Item =
-  | { label: string; run?: () => void; hint?: string; danger?: boolean; checked?: boolean; disabled?: boolean; sub?: Item[] }
+  | { label: string; run?: () => void; hint?: string; danger?: boolean; level?: string; checked?: boolean; disabled?: boolean; sub?: Item[] }
   | "-";
 
 export const overlaysChanged = () => dispatchEvent(new Event("overlays"));
@@ -21,7 +21,7 @@ export function openMenu(x: number, y: number, items: Item[], level = 0) {
   el.className = "menu overlay";
   el.innerHTML = items.map((it, i) => it === "-" ? "<hr>" :
     `<button data-i="${i}" class="${it.danger ? "danger" : ""}" ${it.disabled ? "disabled" : ""}>
-      <span class="tick">${it.checked ? "✓" : ""}</span><span class="label">${esc(it.label)}</span>
+      <span class="tick">${it.checked ? "✓" : ""}</span><span class="label" data-level="${it.level ?? ""}">${esc(it.label)}</span>
       ${it.hint ? `<kbd>${esc(it.hint)}</kbd>` : ""}${it.sub ? I.chevron : ""}</button>`).join("");
   document.body.appendChild(el);
   menus.push(el);

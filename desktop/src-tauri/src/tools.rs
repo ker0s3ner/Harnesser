@@ -4,13 +4,14 @@ use serde::Serialize;
 use std::{path::{Path, PathBuf}, process::Stdio, time::Duration};
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 
 #[tauri::command]
 pub async fn pick_folder(app: AppHandle) -> Option<String> {
     app.dialog().file().blocking_pick_folder().and_then(|f| f.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
 }
 
-async fn run(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64) -> Result<String, String> {
+pub async fn run(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64) -> Result<String, String> {
     let path = which::which(program).map_err(|_| format!("{program} is not installed"))?;
     let mut c = tokio::process::Command::new(path);
     c.args(args).stdin(Stdio::null()).kill_on_drop(true);
@@ -23,6 +24,11 @@ async fn run(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64) -> 
     if out.status.success() { Ok(text) } else { Err(format!("{}{text}", String::from_utf8_lossy(&out.stderr)).trim().to_string()) }
 }
 
+#[tauri::command]
+pub fn notify(app: AppHandle, title: String, body: String) {
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
 /// Open pull requests or issues of the repository in `cwd`, as the JSON `gh` prints.
 #[tauri::command]
 pub async fn gh_list(kind: String, cwd: String) -> Result<String, String> {
@@ -30,6 +36,18 @@ pub async fn gh_list(kind: String, cwd: String) -> Result<String, String> {
     let dir = PathBuf::from(cwd);
     if !dir.is_dir() { return Err("folder not found".into()); }
     run("gh", &[&kind, "list", "--limit", "30", "--json", "number,title,url,author,updatedAt"], Some(&dir), 25).await
+}
+
+/// Open pull requests or issues anywhere on GitHub that are in your repositories or involve you.
+#[tauri::command]
+pub async fn gh_mine(kind: String) -> Result<Vec<serde_json::Value>, String> {
+    let what = match kind.as_str() { "pr" => "prs", "issue" => "issues", _ => return Err("unknown list".into()) };
+    let mut found = Vec::new();
+    for who in ["--owner=@me", "--involves=@me"] {
+        let out = run("gh", &["search", what, who, "--state=open", "--limit", "50", "--json", "number,title,url,author,updatedAt,repository"], None, 25).await?;
+        found.extend(serde_json::from_str::<Vec<serde_json::Value>>(&out).map_err(|e| e.to_string())?);
+    }
+    Ok(found)
 }
 
 /// How a tool was installed decides how it is updated.
@@ -103,5 +121,15 @@ pub async fn provider_update(key: String) -> Result<(), String> {
         Via::Npm => run("npm", &["install", "-g", &latest], None, 600).await,
         Via::Own => run(tool.bin, &[if tool.bin == "opencode" { "upgrade" } else { "update" }], None, 600).await,
     };
-    done.map(|_| ())
+    // say what the tool said, and don't call it done unless the version really moved
+    let said = done.map_err(|e| tail(&e))?;
+    match check(tool).await {
+        Some(still) => Err(format!("Still on {} after updating.\n{}", still.current, tail(&said))),
+        None => Ok(()),
+    }
+}
+
+fn tail(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(8)..].join("\n")
 }

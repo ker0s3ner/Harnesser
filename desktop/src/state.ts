@@ -4,7 +4,7 @@ import { PROVIDERS } from "./providers";
 export type Msg = { role: "user" | "assistant" | "tool" | "error" | "shell" | "note"; text: string; provider?: string; model?: string; at?: number; images?: string[] };
 export type Chat = {
   id: string; title: string; provider: string; model: string; effort: string; cwd: string; node: string;
-  sessions: Record<string, string>; messages: Msg[]; updated: number; tokens?: number; cost?: number;
+  sessions: Record<string, string>; messages: Msg[]; updated: number; archived?: boolean; tokens?: number; cost?: number;
   pinned?: boolean; named?: "auto" | "user";
 };
 export type Node = { id: string; kind: string; name: string; parent: string | null; path: string; folders?: string[]; instructions?: string; desc?: string; created?: string };
@@ -16,7 +16,11 @@ const DEFAULTS = {
   autoName: true, enterSends: true, showTools: true,
   termFontSize: 13, search: "https://duckduckgo.com/?q=", homepage: "",
   keys: {} as Record<string, string>, folded: {} as Record<string, boolean>,
-  sidebar: true, onboarded: false, autoUpdate: true,bg: "none", bgColor: "#1f2a44", bgDim: 65, bgBlur: 0, glass: true, ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234", home: "",
+  sidebar: true, onboarded: false, autoUpdate: true,
+  paid: [] as string[], voiceLang: "", voiceWords: "", voiceTidy: true, sideWidth: 264, season: "auto" as "auto" | "spring" | "summer" | "autumn" | "winter" | "off",
+  notify: true, toasts: true, confirmDelete: true, confirmTerminal: true, wrap: false, uiFont: "", monoFont: "", monoSize: 12.5,
+  projectOrder: "name" as "name" | "recent", hideNav: [] as string[],
+  prices: [] as { model: string; as: string; input: number; output: number; read: number | null; write: number | null }[],bg: "none", bgColor: "#1f2a44", bgDim: 65, bgBlur: 0, glass: true, ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234", home: "",
 };
 export type Settings = typeof DEFAULTS;
 
@@ -30,9 +34,11 @@ export const state = {
 export let nodes: Record<string, Node> = {};
 
 /** What other modules can ask the window to do (avoids import cycles). Filled in by main.ts. */
+export const DEFAULT_SETTINGS = () => structuredClone(DEFAULTS) as Settings;
 export const ui = {} as {
+  active(): string;
   show(chat: Chat): void; refresh(): void; modelPicker(chat: Chat, anchor?: Element): void; prefs(tab?: string): void;
-  browser(url?: string): void; preview(html: string): void; terminal(cwd: string, command?: string): void;
+  browser(url?: string): void; preview(html: string): void; sources(list: { url: string; title: string; site: string }[], images: { src: string; alt: string }[]): void; terminal(cwd: string, command?: string): void;
 };
 
 export const installed = () => Object.values(PROVIDERS).filter((p) => env.bins.includes(p.bin));
@@ -52,7 +58,7 @@ export function newChat(node = "", like?: Chat): Chat {
   const provider = like && keys.includes(like.provider) ? like.provider
     : keys.includes(state.settings.provider) ? state.settings.provider : keys[0] ?? "claude";
   // an untouched chat in the same place is reused rather than piling up empties
-  const empty = state.chats.find((c) => !c.messages.length && c.node === node);
+  const empty = state.chats.find((c) => !c.messages.length && !c.archived && c.node === node);
   if (empty) return empty;
   const chat: Chat = {
     id: "s" + uid(), title: "New chat", provider,

@@ -4,6 +4,9 @@ import { invoke, onProc, uid } from "./api";
 import { I } from "./icons";
 import { esc, render } from "./md";
 import { contexts, Item, menuAt } from "./menu";
+import { chart } from "./chart";
+import { dictate } from "./voice";
+import { cite, hoverCards, Source } from "./sources";
 import { Ev, PROVIDERS, Turn } from "./providers";
 import { buddy, walker, walkerFrames } from "./buddies";
 import { cap, effortsFor, loadCatalog, modelName } from "./picker";
@@ -11,7 +14,7 @@ import { exhausted, refreshUsage, windows } from "./usage";
 import { briefing, Chat, chatById, env, foldersOf, installed, Msg, nodes, save, shortPath, state, ui } from "./state";
 import { modelTitle, quickTitle } from "./titles";
 
-type Running = { stop(): void; input?(text: string): void; label: string; since: number };
+type Running = { stop(): void; input?(text: string): void; label: string; since: number; phase?: string };
 export const running = new Map<string, Running>();
 const views = new Set<ChatView>();
 export const redraw = (chatId?: string) => views.forEach((v) => (!chatId || v.chat.id === chatId) && v.draw());
@@ -23,6 +26,15 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
   return invoke<string>("proc_capture", { bin: "git", args: ["-C", cwd, "-c", "core.fsmonitor=false", ...args] });
 }
 
+/** What this app can draw, told to every assistant. */
+const GUIDE = [
+  "You are answering inside Harnesser, a desktop app that renders Markdown, LaTeX ($inline$ and $$display$$) and native charts.",
+  "For a graph or chart, do not generate image files. Write a fenced block tagged chart containing only JSON:",
+  '{"type":"line" or "bar","title":"...","x":[labels or numbers],"series":[{"name":"...","data":[numbers, one per x]}]} (at most 4 series, one shared y axis).',
+  "When you use facts from the web, cite each one right after its sentence as a Markdown link [Site name](https://...), using only addresses you actually opened or found.",
+  "To illustrate, you may embed ![description](https://upload.wikimedia.org/...) images, only with addresses you actually found.",
+].join("\n");
+
 export function ago(at?: number): string {
   if (!at) return "";
   const s = (Date.now() - at) / 1000;
@@ -30,21 +42,21 @@ export function ago(at?: number): string {
 }
 
 export class ChatView {
-  log!: HTMLElement; input!: HTMLTextAreaElement; files: Turn["images"] = []; queued = false; branch = "";
+  log!: HTMLElement; input!: HTMLTextAreaElement; files: Turn["images"] = []; queued = false; branch = ""; shown = -1;
   el = document.createElement("div");
 
   constructor(public chat: Chat) {
     this.el.className = "chat";
     this.el.innerHTML = `<div class="log"></div>
       <div class="hero"><div class="mark"><img src="/mark.png" alt=""></div><h1></h1></div>
-      <div class="dock"><div class="composer">${walker()}<div class="chips"></div>
+      <div class="dock"><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
         <textarea rows="1"></textarea>
         <div class="row status">
           <button class="icon" data-a="attach" title="Attach images">${I.plus}</button>
           <button data-a="folder" class="folder"></button><button data-a="branch" class="branch" hidden></button>
           <button data-a="yolo" class="yolo"></button><span class="grow"></span>
           <span class="meter"></span><button data-a="model" class="model"></button><button data-a="effort" class="effort"></button>
-          <button class="send" data-a="send" title="Send"></button>
+          <button class="icon mic" data-a="mic" title="Dictate (⌘⇧D)">${I.mic}</button><button class="send" data-a="send" title="Send"></button>
         </div></div></div>
       <input type="file" accept="image/*" multiple hidden />`;
     this.log = this.el.querySelector(".log")!;
@@ -55,6 +67,7 @@ export class ChatView {
       const send = state.settings.enterSends ? !e.shiftKey : e.metaKey || e.ctrlKey;
       if (e.key === "Enter" && send && !e.isComposing) { e.preventDefault(); this.send(); }
       if (e.key === "Escape") running.get(this.chat.id)?.stop();
+      if (e.key.toLowerCase() === "d" && e.shiftKey && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void this.mic(); }
     });
     this.input.addEventListener("paste", (e) => this.addFiles(e.clipboardData?.files));
     this.el.addEventListener("dragover", (e) => e.preventDefault());
@@ -64,8 +77,9 @@ export class ChatView {
       const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a]");
       const a = b?.dataset.a;
       if (a === "attach") picker.click();
+      if (a === "mic") void this.mic();
       if (a === "model") ui.modelPicker(this.chat, b!);
-      if (a === "effort") menuAt(b!, ["", ...effortsFor(this.chat.provider, this.chat.model)].map((x) => ({ label: cap(x), checked: this.chat.effort === x, run: () => { this.chat.effort = x; save(); this.status(); } })));
+      if (a === "effort") menuAt(b!, ["", ...effortsFor(this.chat.provider, this.chat.model)].map((x) => ({ label: cap(x), level: x, checked: this.chat.effort === x, run: () => { this.chat.effort = x; save(); this.status(); } })));
       if (a === "yolo") { state.settings.yolo = !state.settings.yolo; save(); redraw(); }
       if (a === "folder") menuAt(b!, this.folderItems());
       if (a === "branch") navigator.clipboard.writeText(this.branch);
@@ -75,6 +89,21 @@ export class ChatView {
     this.el.querySelector(".hero")!.addEventListener("click", controls);
     this.log.addEventListener("click", (e) => {
       const t = e.target as HTMLElement;
+      const held = t.closest<HTMLElement>("button.held");
+      if (held) {
+        e.preventDefault();
+        const img = document.createElement("img");
+        img.src = held.dataset.src!;
+        img.alt = held.dataset.alt!;
+        held.replaceWith(img);
+        return;
+      }
+      const sources = t.closest<HTMLElement>('[data-m="sources"]');
+      if (sources) {
+        const msg = sources.closest<HTMLElement>(".msg")!;
+        ui.sources(JSON.parse(sources.dataset.list!) as Source[], [...msg.querySelectorAll<HTMLImageElement>("img[src]")].map((i) => ({ src: i.src, alt: i.alt })));
+        return;
+      }
       const link = t.closest("a");
       if (link) { e.preventDefault(); if (/^https?:/.test(link.href)) ui.browser(link.href); return; }
       const pre = t.closest(".code")?.querySelector("code");
@@ -86,6 +115,7 @@ export class ChatView {
       if (act === "retry" && msg) this.retry(msg);
     });
     contexts.set(this.log, (t) => this.menu(t));
+    hoverCards(this.log, (url) => ui.browser(url));
     views.add(this);
     this.draw();
     this.refreshBranch();
@@ -140,6 +170,22 @@ export class ChatView {
     this.status();
   }
 
+  mic() {
+    const note = this.el.querySelector<HTMLElement>(".heard")!;
+    let timer = 0;
+    return dictate(this.el.querySelector<HTMLElement>(".mic")!, (text) => {
+      const at = this.input.selectionStart, before = this.input.value.slice(0, at);
+      this.input.setRangeText((before && !/\s$/.test(before) ? " " : "") + text, at, this.input.selectionEnd, "end");
+      this.fit();
+      this.focus();
+    }, (s) => {
+      clearTimeout(timer);
+      note.textContent = s;
+      note.hidden = !s;
+      if (/^(Didn|Ready)/.test(s)) timer = window.setTimeout(() => (note.hidden = true), 4000);
+    });
+  }
+
   async addFiles(list?: FileList | null) {
     for (const f of Array.from(list ?? [])) {
       if (!IMAGE.test(f.type) || f.size > 8_000_000) continue;
@@ -187,9 +233,35 @@ export class ChatView {
     const stick = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 80;
     const open = Array.from(this.log.querySelectorAll("details"), (d) => d.open);
     this.el.classList.toggle("fresh", !this.chat.messages.length);
+    const had = this.shown, now = this.chat.messages.length;
+    this.shown = now;
     this.log.innerHTML = this.chat.messages.length
-      ? `<div class="column">${this.html()}${running.has(this.chat.id) ? `<div class="thinking">${buddy(this.chat.provider)}<span>Working…</span></div>` : ""}</div>` : "";
+      ? `<div class="column">${this.html()}${running.has(this.chat.id) ? `<div class="thinking">${buddy(this.chat.provider)}<span>${esc(running.get(this.chat.id)!.phase ?? "Working")}…</span></div>` : ""}</div>` : "";
     this.log.querySelectorAll("details").forEach((d, i) => (d.open = !!open[i]));
+    this.log.querySelectorAll("pre > code.language-chart").forEach((code) => {
+      const drawn = chart(code.textContent ?? "");
+      if (drawn) code.parentElement!.replaceWith(drawn);
+    });
+    this.log.querySelectorAll<HTMLImageElement>(".msg.ai img").forEach((img) => {
+      if (!img.dataset.src) return void img.addEventListener("error", () => img.remove()); // models sometimes invent addresses
+      const b = document.createElement("button");
+      b.className = "held";
+      b.dataset.src = img.dataset.src;
+      b.dataset.alt = img.alt;
+      b.textContent = `Show picture from ${new URL(img.dataset.src).hostname}`;
+      img.replaceWith(b);
+    });
+    this.log.querySelectorAll<HTMLElement>(".msg.ai").forEach((msg) => {
+      const list = cite(msg);
+      if (!list.length) return;
+      const b = document.createElement("button");
+      b.className = "sourcesbtn";
+      b.dataset.m = "sources";
+      b.dataset.list = JSON.stringify(list);
+      b.textContent = `${list.length} source${list.length === 1 ? "" : "s"}`;
+      msg.querySelector(".actions span")!.before(b);
+      msg.querySelector(".actions")!.classList.add("cited");
+    });
     this.log.querySelectorAll("pre:not(.shell)").forEach((pre) => {
       const wrap = document.createElement("div");
       wrap.className = "code";
@@ -197,6 +269,12 @@ export class ChatView {
       wrap.innerHTML = `<div class="codebar"><span>${esc(lang)}</span>${/^(html|svg)$/.test(lang) ? '<button data-m="preview">Preview</button>' : ""}<button data-m="copy-code">Copy</button></div>`;
       pre.replaceWith(wrap);
       wrap.appendChild(pre);
+    });
+    if (had >= 0 && now > had) this.log.querySelectorAll<HTMLElement>("[data-n]").forEach((m) => { if (+m.dataset.n! >= had) m.classList.add("arrive"); });
+    // a picture that opens a list item stands in for the bullet
+    this.log.querySelectorAll(".msg.ai li").forEach((li) => {
+      const first = li.querySelector(":scope > img:first-child, :scope > p:first-child > img:first-child");
+      if (first && !first.previousSibling?.textContent?.trim()) li.classList.add("pictured");
     });
     if (stick) this.log.scrollTop = this.log.scrollHeight;
     this.status();
@@ -317,6 +395,17 @@ function transcript(chat: Chat, prompt: string): string {
   return past.length ? `[Earlier conversation, possibly with a different assistant — continue it]\n${past.join("\n\n")}\n\n[New message]\nUser: ${prompt}` : prompt;
 }
 
+function announce(chat: Chat, what: string) {
+  if (!document.hasFocus()) { if (state.settings.notify) invoke("notify", { title: what, body: chat.title }); return; }
+  if (!state.settings.toasts || ui.active() === chat.id) return;
+  const note = document.createElement("button");
+  note.className = "toast";
+  note.textContent = `${what}: ${chat.title}`;
+  note.addEventListener("click", () => { note.remove(); ui.show(chat); });
+  document.body.appendChild(note);
+  setTimeout(() => note.remove(), 6000);
+}
+
 export async function turn(chat: Chat, prompt: string, images: Turn["images"] = []) {
   const provider = PROVIDERS[chat.provider];
   if (!provider || !installed().includes(provider)) {
@@ -330,21 +419,29 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
   if (chat.title === "New chat") chat.title = quickTitle(prompt);
   chat.messages.push({ role: "user", text: prompt, images: images.map((i) => `data:${i.mime};base64,${i.data}`) });
   let stopped = false, stop = () => {};
-  running.set(chat.id, { label: chat.title, since: Date.now(), stop: () => { stopped = true; stop(); } });
+  const run: Running = { label: chat.title, since: Date.now(), phase: "Thinking", stop: () => { stopped = true; stop(); } };
+  running.set(chat.id, run);
   changed(chat);
   ui.refresh();
 
   let reply: Msg | null = null, answer = "";
   const emit = (e: Ev) => {
     if (e.kind === "session") chat.sessions[key] = e.id;
+    else if (e.kind === "phase") run.phase = e.text;
     else if (e.kind === "text") {
+      run.phase = "Writing";
       if (!reply) chat.messages.push((reply = { role: "assistant", text: "", provider: key, model: chat.model, at: Date.now() }));
       reply.text += e.text;
       answer += e.text;
-    } else if (e.kind === "tool") { reply = null; chat.messages.push({ role: "tool", text: e.text }); }
+    } else if (e.kind === "tool") { run.phase = /search|fetch/i.test(e.text.split(":")[0]) ? "Searching the web" : `Running ${e.text.split(":")[0]}`; reply = null; chat.messages.push({ role: "tool", text: e.text }); }
     else if (e.kind === "limits") Object.assign(state.limits, e.windows);
     else if (e.kind === "usage") { chat.tokens = e.input + e.output; chat.cost = (chat.cost ?? 0) + (e.cost ?? 0); }
-    else { reply = null; chat.messages.push({ role: "error", text: e.text }); }
+    else {
+      reply = null;
+      chat.messages.push({ role: "error", text: e.text });
+      const id = `${key}/${chat.model}`;
+      if (chat.model && /usage credits|insufficient (credits|balance|quota)/i.test(e.text) && !state.settings.paid.includes(id)) state.settings.paid.push(id);
+    }
     changed(chat);
   };
 
@@ -353,10 +450,10 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
     if (!model && (provider.local || key === "qwen")) model = (await provider.models(state.settings))[0]?.[0] ?? "";
     const memory = session ? "" : await briefing(chat);
     if (!stopped) {
-      const run = provider.run({ prompt: send, model, effort: chat.effort, session, cwd: chat.cwd, yolo: state.settings.yolo,
+      const proc = provider.run({ prompt: send, model, effort: chat.effort, session, cwd: chat.cwd, yolo: state.settings.yolo, guide: GUIDE,
                                  memory, images, urls: state.settings }, emit);
-      stop = run.stop;
-      await run.done;
+      stop = proc.stop;
+      await proc.done;
       if (key === "codex") await refreshUsage();
     }
     state.recent = [[key, chat.model] as [string, string], ...state.recent.filter(([p, m]) => p !== key || m !== chat.model)].slice(0, 6);
@@ -368,5 +465,6 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
   }
   if (!chatById(chat.id)) { running.delete(chat.id); return; }
   finish(chat);
+  if (!stopped) announce(chat, answer ? "Reply ready" : "Stopped with an error");
   if (first && answer && state.settings.autoName && chat.named !== "user") modelTitle(chat);
 }

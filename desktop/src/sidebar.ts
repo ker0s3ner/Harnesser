@@ -18,7 +18,7 @@ const inTree = (c: Chat) => {
   while (n?.kind === "folder") n = nodes[n.parent ?? ""];
   return n?.id ?? "";
 };
-const visible = () => state.chats.filter((c) => c.messages.length || c.id === selected());
+const visible = () => state.chats.filter((c) => !c.archived && (c.messages.length || c.id === selected()));
 
 export function setupSidebar(current: () => string, onRemove: (c: Chat) => void) {
   selected = current;
@@ -30,6 +30,7 @@ export function setupSidebar(current: () => string, onRemove: (c: Chat) => void)
     const chat = state.chats.find((c) => c.id === t.closest<HTMLElement>("[data-chat]")?.dataset.chat);
     const group = t.closest<HTMLElement>("[data-node]")?.dataset.node;
     if (t.closest("[data-add]")) ui.show(newChat(group === "-" ? "" : group));
+    else if (chat && (picked.size || e.metaKey || e.ctrlKey || e.shiftKey) && !t.closest("[data-more]")) pick(chat.id, e.shiftKey);
     else if (chat && t.closest("[data-more]")) menuAt(t.closest("[data-more]")!, chatMenu(chat));
     else if (chat) ui.show(chat);
     else if (group) {
@@ -38,6 +39,8 @@ export function setupSidebar(current: () => string, onRemove: (c: Chat) => void)
       drawSidebar();
     }
   });
+  $("#picked").addEventListener("click", (e) => { const what = (e.target as HTMLElement).closest<HTMLElement>("[data-pick]")?.dataset.pick; if (what) bulk(what); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && picked.size) { picked.clear(); drawSidebar(); } });
   // drag a chat onto a group to file it there
   box.addEventListener("dragstart", (e) => e.dataTransfer!.setData("text/chat", (e.target as HTMLElement).dataset.chat ?? ""));
   box.addEventListener("dragover", (e) => {
@@ -85,8 +88,45 @@ function destinations(chat: Chat): Item[] {
   return [{ label: "No folder", checked: !nodes[chat.node], run: () => move(chat, "") }, "-", ...walk(null, 0)];
 }
 
+// chats ticked for doing something to all at once
+const picked = new Set<string>();
+let anchor = "";
+
+function pick(id: string, range: boolean) {
+  const shown = [...document.querySelectorAll<HTMLElement>("#tree [data-chat]")].map((e) => e.dataset.chat!);
+  const from = shown.indexOf(anchor), to = shown.indexOf(id);
+  if (range && from >= 0 && to >= 0) shown.slice(Math.min(from, to), Math.max(from, to) + 1).forEach((x) => picked.add(x));
+  else if (!picked.delete(id)) picked.add(id);
+  anchor = id;
+  drawSidebar();
+}
+
+function pickedBar() {
+  const bar = $("#picked");
+  bar.hidden = !picked.size;
+  bar.innerHTML = `<span>${picked.size} selected</span><button data-pick="all">All</button><button data-pick="archive">Archive</button><button data-pick="delete" class="danger">Delete</button><button class="icon" data-pick="none" title="Cancel">${I.close}</button>`;
+}
+
+async function bulk(what: string) {
+  const chats = state.chats.filter((c) => picked.has(c.id));
+  if (what === "all") document.querySelectorAll<HTMLElement>("#tree [data-chat]").forEach((e) => picked.add(e.dataset.chat!));
+  if (what === "none") picked.clear();
+  if (what === "archive") {
+    chats.forEach((c) => (c.archived = true));
+    picked.clear();
+    save();
+    if (chats.some((c) => c.id === selected())) ui.show(newChat());
+  }
+  if (what === "delete" && (await confirmBox(`Delete ${chats.length} chat${chats.length === 1 ? "" : "s"}?`, "They will be removed from the app."))) {
+    picked.clear();
+    chats.forEach(remove);
+  }
+  drawSidebar();
+}
+
 export function chatMenu(chat: Chat): Item[] {
   return [
+    { label: picked.has(chat.id) ? "Deselect" : "Select", run: () => pick(chat.id, false) },
     { label: "Open", run: () => ui.show(chat) },
     { label: chat.pinned ? "Unpin" : "Pin", run: () => { chat.pinned = !chat.pinned; save(); drawSidebar(); } },
     { label: "Rename…", run: () => rename(chat) },
@@ -94,7 +134,8 @@ export function chatMenu(chat: Chat): Item[] {
     { label: "Move to", sub: destinations(chat) },
     { label: "Copy transcript", disabled: !chat.messages.length, run: () => { navigator.clipboard.writeText(chat.messages.filter((m) => m.role !== "tool").map((m) => `${m.role}: ${m.text}`).join("\n\n")); } },
     "-",
-    { label: "Delete", danger: true, run: async () => { if (await confirmBox("Delete this chat?", `“${chat.title}” will be removed from the app.`)) remove(chat); } },
+    { label: "Archive", disabled: !chat.messages.length, run: () => { chat.archived = true; save(); if (chat.id === selected()) ui.show(newChat(chat.node)); drawSidebar(); } },
+    { label: "Delete", danger: true, run: async () => { if (!state.settings.confirmDelete || (await confirmBox("Delete this chat?", `“${chat.title}” will be removed from the app.`))) remove(chat); } },
   ];
 }
 
@@ -107,14 +148,31 @@ async function create(kind: "section" | "sub", parent: string | null) {
   drawSidebar();
 }
 
+const within = (n: Node | undefined, id: string): boolean => !!n && (n.id === id || within(nodes[n.parent ?? ""], id));
+
+async function moveNode(id: string, parent: string | null) {
+  await editNodes((all) => { if (all[id]) all[id].parent = parent; });
+  if (parent) state.settings.folded[parent] = false;
+  save();
+  drawSidebar();
+}
+
+/** Where a project or subsection can go: never inside itself, and a subsection needs a section above it. */
+function homes(n: Node): Item[] {
+  const places = Object.values(nodes).filter((x) => (x.kind === "section" || x.kind === "sub") && !within(x, n.id));
+  return [...(n.kind === "project" ? [{ label: "Top level", checked: !n.parent, run: () => moveNode(n.id, null) }] : []),
+    ...places.map((x) => ({ label: x.name, checked: n.parent === x.id, run: () => moveNode(n.id, x.id) }))];
+}
+
 export function nodeMenu(n: Node): Item[] {
   return [
     { label: "New chat here", run: () => ui.show(newChat(n.id)) },
-    ...(n.kind === "section" ? [{ label: "New subsection…", run: () => create("sub", n.id) }] : []),
+    ...(n.kind === "section" || n.kind === "sub" ? [{ label: "New subsection…", run: () => create("sub", n.id) }] : []),
     ...(n.kind === "section" || n.kind === "sub" ? [{ label: "New project…", run: () => projectDialog(undefined, n.id) }] : []),
     "-",
     ...(n.kind === "project" ? [{ label: "Project settings…", run: () => projectDialog(n) }] : []),
     ...(n.kind === "project" ? [] : [{ label: "Rename…", run: async () => { const v = await ask("Rename", n.name); if (v) { await editNodes((all) => { if (all[n.id]) all[n.id].name = v.replace(/\//g, "-"); }); drawSidebar(); } } }]),
+    ...(n.kind === "project" || n.kind === "sub" ? [{ label: "Move to", sub: homes(n) }] : []),
     { label: "Instructions…", run: async () => { const v = await ask(`Instructions for ${n.name}`, n.instructions ?? "", true); if (v !== null) await editNodes((all) => { if (all[n.id]) all[n.id].instructions = v.slice(0, 8000); }); } },
     ...(foldersOf(n)[0] ? [{ label: "Open terminal in folder", run: () => ui.terminal(foldersOf(n)[0]) },
                            { label: "Copy folder path", run: () => { navigator.clipboard.writeText(foldersOf(n)[0]); } }] : []),
@@ -128,11 +186,12 @@ export function nodeMenu(n: Node): Item[] {
 export function drawSidebar() {
   const q = $<HTMLInputElement>("#search").value.trim().toLowerCase();
   const active = selected();
-  const row = (c: Chat, depth = 0) => `<div class="item ${c.id === active ? "active" : ""}" draggable="true" data-chat="${c.id}" style="--d:${depth}">
+  const row = (c: Chat, depth = 0) => `<div class="item ${c.id === active ? "active" : ""} ${picked.has(c.id) ? "picked" : ""}" draggable="true" data-chat="${c.id}" style="--d:${depth}">
     ${running.has(c.id) ? '<i class="pulse"></i>' : ""}<span title="${esc(PROVIDERS[c.provider]?.label ?? "")}">${esc(c.title)}</span>
     <button class="icon" data-more title="More">${I.more}</button></div>`;
   const match = (c: Chat) => !q || c.title.toLowerCase().includes(q) || c.messages.some((m) => m.text.toLowerCase().includes(q));
   const chats = visible().filter(match).sort((a, b) => b.updated - a.updated);
+  pickedBar();
   const box = $("#tree");
   if (q) { box.innerHTML = chats.map((c) => row(c)).join("") || '<p class="none">No matches</p>'; return; }
   const pinned = chats.filter((c) => c.pinned);
@@ -153,7 +212,10 @@ export function drawSidebar() {
     };
     const node = (n: Node, depth: number): string => group(n.id, n.name, n.kind, depth,
       () => rest.filter((c) => inTree(c) === n.id).map((c) => row(c, depth)).join("") + kids(n.id).map((k) => node(k, depth + 1)).join(""));
-    html += kids(null).map((n) => node(n, 0)).join("");
+    const used = (n: Node): number => Math.max(0, ...rest.filter((c) => inTree(c) === n.id).map((c) => c.updated), ...kids(n.id).map(used));
+    const top = kids(null);
+    if (state.settings.projectOrder === "recent") top.sort((a, b) => used(b) - used(a));
+    html += top.map((n) => node(n, 0)).join("");
     const loose = rest.filter((c) => !inTree(c));
     if (loose.length) html += group("-", "No folder", "loose", 0, () => loose.map((c) => row(c)).join(""));
   }

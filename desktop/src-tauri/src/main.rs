@@ -8,14 +8,20 @@ mod sim;
 mod store;
 mod term;
 mod tools;
+mod trackers;
+mod models;
+mod voice;
 mod update;
+mod usage;
 
 fn main() {
     procs::fix_path(); // apps opened from Finder / Explorer don't inherit the shell's PATH
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(procs::Procs::default())
+        .manage(voice::Speech::default())
         .manage(term::Terms::default())
         .invoke_handler(tauri::generate_handler![
             procs::env_info, procs::proc_start, procs::proc_capture, procs::shell_start, procs::proc_stdin,
@@ -25,7 +31,10 @@ fn main() {
             sim::sim_list, sim::sim_boot, sim::sim_shot, sim::sim_action,
             store::store_read, store::store_write, store::memory_append, store::chat_log,
             store::import_scan, store::save_image, store::fs_list, store::fs_read, store::codex_limits,
-            tools::pick_folder, tools::gh_list, tools::provider_updates, tools::provider_update,
+            usage::usage_scan, usage::usage_prices,
+            trackers::tracker_save, trackers::tracker_forget, trackers::tracker_status, trackers::tracker_items,
+            tools::pick_folder, tools::notify, tools::gh_list, tools::gh_mine,
+            voice::voice_ready, voice::voice_download, voice::voice_transcribe, models::hf_search, models::hf_files, tools::provider_updates, tools::provider_update,
             update::app_version, update::update_check, update::update_install,
         ])
         .run(tauri::generate_context!())
