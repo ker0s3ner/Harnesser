@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: mac-apple-silicon, os: macos-14, target: aarch64-apple-darwin, bundles: "app,dmg" }
-          - { name: mac-intel, os: macos-14, target: x86_64-apple-darwin, bundles: "app,dmg" }
+          - { name: mac-apple-silicon, os: macos-15, target: aarch64-apple-darwin, bundles: "app,dmg" }
+          - { name: mac-intel, os: macos-15, target: x86_64-apple-darwin, bundles: "app,dmg" }
           - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc, bundles: "nsis,msi" }
     runs-on: ${{ matrix.os }}
     defaults:
