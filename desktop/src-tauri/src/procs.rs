@@ -45,7 +45,7 @@ pub fn workdir(cwd: &str) -> PathBuf {
 
 fn resolve(bin: &str) -> Result<PathBuf, String> {
     if !ALLOWED.contains(&bin) {
-        return Err(format!("{bin} is not a program aiterm runs"));
+        return Err(format!("{bin} is not a program Harnesser runs"));
     }
     which::which(bin).map_err(|_| format!("{bin} is not installed"))
 }

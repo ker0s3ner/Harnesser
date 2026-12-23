@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! aiterm desktop: the native side. It runs the assistant CLIs, terminals, browser webviews and the
+//! Harnesser desktop: the native side. It runs the assistant CLIs, terminals, browser webviews and the
 //! iOS Simulator. All provider-specific logic (arguments, output parsing) lives in the interface.
 
 mod browser;
@@ -20,8 +20,8 @@ fn main() {
             browser::browser_open, browser::browser_bounds, browser::browser_nav, browser::browser_close,
             sim::sim_list, sim::sim_boot, sim::sim_shot, sim::sim_action,
             store::store_read, store::store_write, store::memory_append, store::chat_log,
-            store::import_scan, store::save_image,
+            store::import_scan, store::save_image, store::fs_list, store::fs_read, store::codex_limits,
         ])
         .run(tauri::generate_context!())
-        .expect("aiterm failed to start");
+        .expect("Harnesser failed to start");
 }

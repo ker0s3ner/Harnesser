@@ -9,15 +9,18 @@ export type Ev =
   | { kind: "usage"; input: number; output: number; cost?: number }
   | { kind: "error"; text: string };
 
+export type Model = [id: string, label: string, efforts?: string[]];
+
 export type Turn = {
   prompt: string; model: string; effort: string; session: string; cwd: string; yolo: boolean;
   memory: string; images: { path: string; data: string; mime: string }[];
   urls: { ollama: string; lmstudio: string };
+  oneShot?: boolean; // a throwaway request (chat titles): no tools, nothing kept
 };
 
 export type Provider = {
   key: string; label: string; bin: string; color: string; local?: boolean; resumes: boolean;
-  models(urls: Turn["urls"]): Promise<[string, string][]>;
+  models(urls: Turn["urls"]): Promise<Model[]>;
   run(t: Turn, emit: (e: Ev) => void): { done: Promise<void>; stop(): void };
 };
 
@@ -55,8 +58,8 @@ function cli(bin: string, args: string[], stdin: string, cwd: string, emit: (e: 
 const claude: Provider = {
   key: "claude", label: "Claude", bin: "claude", color: "#d97757", resumes: true,
   async models() {
-    return [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "Opus 5.5"],
-            ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"]];
+    return [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-6", "Opus 5.6"],
+            ["claude-sonnet-5-6", "Sonnet 5.6"], ["claude-haiku-5-5", "Haiku 5.5"]];
   },
   run(t, emit) {
     const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -65,6 +68,7 @@ const claude: Provider = {
     if (t.effort) args.push("--effort", t.effort);
     args.push(...(t.yolo ? ["--dangerously-skip-permissions"] : ["--permission-mode", "acceptEdits"]));
     if (t.session) args.push("--resume", t.session);
+    if (t.oneShot) args.push("--tools", "", "--no-session-persistence");
     const content = [
       ...t.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.data } })),
       { type: "text", text: withMemory(t) },
@@ -94,15 +98,16 @@ const codex: Provider = {
   key: "codex", label: "Codex", bin: "codex", color: "#74aa9c", resumes: true,
   async models() {
     const raw = json(await invoke<string>("proc_capture", { bin: "codex", args: ["debug", "models"] }).catch(() => ""));
-    const list: [string, string][] = (raw?.models ?? [])
-      .filter((m: any) => (m.visibility ?? "list") === "list").map((m: any) => [m.slug, m.display_name ?? m.slug]);
+    const list: Model[] = (raw?.models ?? [])
+      .filter((m: any) => (m.visibility ?? "list") === "list")
+      .map((m: any) => [m.slug, m.display_name ?? m.slug, m.supported_reasoning_levels?.map((l: any) => l.effort ?? l)]);
     return [["", "Default (from config.toml)"], ...list];
   },
   run(t, emit) {
     const args = ["exec", ...(t.session ? ["resume"] : []), "--json", "--skip-git-repo-check"];
     if (t.model) args.push("-m", t.model);
     if (t.effort) args.push("-c", `model_reasoning_effort="${t.effort}"`);
-    args.push(...(t.yolo ? ["--dangerously-bypass-approvals-and-sandbox"] : ["-c", 'sandbox_mode="workspace-write"']));
+    args.push(...(t.yolo ? ["--dangerously-bypass-approvals-and-sandbox"] : ["-c", `sandbox_mode="${t.oneShot ? "read-only" : "workspace-write"}"`]));
     for (const i of t.images) args.push("-i", i.path);
     if (t.images.length) args.push("--");
     if (t.session) args.push(t.session);
@@ -130,7 +135,7 @@ const codex: Provider = {
 
 const gemini: Provider = {
   key: "gemini", label: "Gemini", bin: "gemini", color: "#4f8df7", resumes: false,
-  async models() { return [["", "Default"]]; },
+  async models() { return [["", "Default", []]]; },
   run(t, emit) {
     const args = ["-o", "stream-json", "--approval-mode", t.yolo ? "yolo" : "auto_edit"];
     if (t.model) args.push("-m", t.model);
@@ -152,12 +157,23 @@ const antigravity: Provider = {
   async models() {
     const out = await invoke<string>("proc_capture", { bin: "agy", args: ["models"] }).catch(() => "");
     const rows = out.split("\n").filter((l) => l.includes("\t")).map((l) => l.split("\t").map((s) => s.trim()) as [string, string]);
-    return rows.length ? rows : [["", "Default (sign in: run agy in a terminal pane)"]];
+    // agy lists every model once per effort ("gemini-helium-high"): show one row with the levels on a slider
+    const found = new Map<string, Model>();
+    for (const [slug, label] of rows) {
+      const level = slug.match(/-(low|medium|high|xhigh|max)$/)?.[1];
+      const id = level ? slug.slice(0, -level.length - 1) : slug;
+      const row = found.get(id) ?? [id, label.replace(/ \((Low|Medium|High|XHigh|Max)\)$/, ""), [] as string[]];
+      if (level) row[2]!.push(level);
+      row[2]!.sort((a, b) => EFFORTS.indexOf(a) - EFFORTS.indexOf(b));
+      found.set(id, row);
+    }
+    return found.size ? [...found.values()] : [["", "Default (sign in: run agy in a terminal pane)", []]];
   },
   run(t, emit) {
     const args = ["--output-format", "stream-json", ...(t.yolo ? ["--dangerously-skip-permissions"] : ["--mode", "accept-edits"])];
-    if (t.model) args.push("--model", t.model);
-    if (t.effort) args.push("--effort", t.effort);
+    // the effort is part of agy's model name; older chats already carry it
+    const bare = t.model && !/-(low|medium|high|xhigh|max)$/.test(t.model);
+    if (t.model) args.push("--model", bare ? `${t.model}-${t.effort || "medium"}` : t.model);
     if (t.session) args.push("--conversation", t.session);
     args.push(`--prompt=${withMemory(t)}${t.images.map((i) => `\nImage file: ${i.path}`).join("")}`);
     let done = false, streamed = false;
@@ -183,7 +199,7 @@ const opencode: Provider = {
   key: "opencode", label: "OpenCode", bin: "opencode", color: "#f5b942", resumes: true,
   async models() {
     const out = await invoke<string>("proc_capture", { bin: "opencode", args: ["models"] }).catch(() => "");
-    return out.split(/\s+/).filter((m) => /^[\w.-]+\/[\w.:/-]+$/.test(m)).map((m) => [m, m]);
+    return out.split(/\s+/).filter((m) => /^[\w.-]+\/[\w.:/-]+$/.test(m)).map((m) => [m, m] as Model);
   },
   run(t, emit) {
     const args = ["run", "--format", "json"];
@@ -237,7 +253,7 @@ function local(key: "ollama" | "lmstudio", label: string, color: string, bin: st
     async models(urls) {
       const raw = json(await invoke<string>("http_get", { url: urls[key] + (openai ? "/v1/models" : "/api/tags") }).catch(() => ""));
       const names: string[] = openai ? (raw?.data ?? []).map((m: any) => m.id) : (raw?.models ?? []).map((m: any) => m.name);
-      return names.filter((n) => !n.includes("embed")).map((n) => [n, n]);
+      return names.filter((n) => !n.includes("embed")).map((n) => [n, n, []] as Model);
     },
     run(t, emit) {
       const id = uid();
