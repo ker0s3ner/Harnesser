@@ -11,8 +11,11 @@ import { pickFolder, projectDialog } from "./projects";
 import { applySeason } from "./season";
 import { models } from "./modelsview";
 import { download } from "./voice";
+import { facts } from "./memory";
+import { memoryView } from "./memoryview";
+import { SECRET } from "./topics";
 import { applyBackground, BACKGROUNDS, cssFor, hasPicture, setPicture } from "./background";
-import { DEFAULT_SETTINGS, editNodes, env, foldersOf, facts, importTerminalChats, installed, nodes, removeFact, save, shortPath, state, Settings, ui, usable } from "./state";
+import { DEFAULT_SETTINGS, editNodes, env, foldersOf, importTerminalChats, installed, nodes, save, shortPath, state, Settings, ui, usable } from "./state";
 
 export const ACTIONS: Record<string, [string, string]> = {
   new: ["New chat", "mod+n"], sidebar: ["Toggle sidebar", "mod+b"], panel: ["Toggle side panel", "mod+\\"],
@@ -51,7 +54,6 @@ export const INSTALL: Record<string, [string, string]> = {
   ollama: ["https://ollama.com/download", "ollama list"], lmstudio: ["https://lmstudio.ai", "lms server start"],
 };
 const PASTE_PROMPT = "List everything you remember about me: who I am, my preferences, my projects, and corrections I've given you. One fact per line, no commentary. Leave out passwords, keys and other secrets.";
-const SECRET = /(sk-[\w-]{16,}|gh[pousr]_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY|(password|passwd|api[_-]?key|token|secret)\s*[:=]\s*\S+)/i;
 
 const GROUPS: [string, [string, string, string][]][] = [
   ["", [["general", "General", "gear"], ["appearance", "Appearance", "eye"], ["chat", "Chat", "chat"], ["shortcuts", "Keybindings", "tasks"]]],
@@ -64,6 +66,8 @@ const FONTS = ["Helvetica Neue", "Avenir Next", "Verdana", "Georgia", "Segoe UI"
 const SOURCES: [string, string, string, [string, string, string][]][] = [
   ["github", "GitHub", "Uses the GitHub command line tool. Sign in with gh auth login.", []],
   ["gitlab", "GitLab", "A personal access token with the read_api scope.", [["host", "https://gitlab.com", "text"], ["token", "Access token", "password"]]],
+  ["jira", "Jira", "Jira Cloud. Create an API token at id.atlassian.com → Security → API tokens. Shows unfinished issues assigned to you.", [["host", "yourteam.atlassian.net", "text"], ["email", "Account email", "text"], ["token", "API token", "password"]]],
+  ["linear", "Linear", "A personal API key from Linear → Settings → Security & access. Shows unfinished issues assigned to you.", [["token", "API key", "password"]]],
 ];
 
 const field = (title: string, help: string, control: string) =>
@@ -104,7 +108,7 @@ export function preferences(tab = "general") {
   d.el.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab!)));
   // search looks through every page's labels, not just the page names
   const words: Record<string, string> = { general: "start folder assistant notifications sidebar confirmations delete order", appearance: "theme accent font size wrap compact background wallpaper",
-    chat: "name enter send tool calls", shortcuts: "keyboard shortcuts keys", providers: "claude codex gemini opencode ollama sign in model update", memory: "facts import remember",
+    chat: "name enter send tool calls", shortcuts: "keyboard shortcuts keys", providers: "claude codex gemini opencode ollama sign in model update", memory: "facts topics import remember forget",
     rules: "instructions", permissions: "bypass sandbox yolo", terminal: "text size", browser: "search engine home page", projects: "folders", source: "github gitlab token issues pull requests",
     data: "export import delete chats", models: "ollama hugging face download gguf local", voice: "dictation microphone speech whisper language", about: "version updates", archive: "archived chats restore" };
   d.el.querySelector<HTMLInputElement>("nav input")!.addEventListener("input", (e) => {
@@ -129,7 +133,7 @@ export function preferences(tab = "general") {
     d.el.querySelector("#where")!.textContent = TABS.find(([k]) => k === name)![1];
     let html = "";
     if (name === "general") html +=
-      field("Start in", "Code groups chats by project and folder. Chat is a plain list.", select("mode", [["code", "Code"], ["chat", "Chat"]])) +
+      field("Start in", "Chat and Code keep separate conversations. Code works in your projects and folders; Chat is a plain list.", select("mode", [["code", "Code"], ["chat", "Chat"]])) +
       field("Default folder", "Where chats without a project run.", `<button id="homepick">${esc(shortPath(s.home || env.home))}</button>`) +
       field("Default assistant", "", select("provider", usable().map((p) => [p.key, p.label]))) +
       field("Setup", "Go through the welcome steps again.", `<button id="setup">Run setup</button>`) +
@@ -139,6 +143,7 @@ export function preferences(tab = "general") {
       `<h3>Sidebar</h3>` +
       [["prs", "Pull requests"], ["issues", "Issues"], ["tasks", "Tasks"], ["usage", "Usage"]].map(([k, l]) => field(`${l} button`, "In the bottom bar.", `<button class="switch ${s.hideNav.includes(k) ? "" : "on"}" data-nav="${k}"></button>`)).join("") +
       field("Project order", "", select("projectOrder", [["name", "As created"], ["recent", "Last used"]])) +
+      field("Settle sessions", "Coding sessions left alone this long move to Settled.", select("settleDays", [["0", "Never"], ["1", "After 1 day"], ["3", "After 3 days"], ["7", "After a week"]])) +
       `<h3>Confirmations</h3>` +
       field("Delete confirmation", "Ask before deleting a chat.", toggle("confirmDelete")) +
       field("Terminal close confirmation", "Ask before closing a terminal and stopping what runs in it.", toggle("confirmTerminal"));
@@ -163,7 +168,11 @@ export function preferences(tab = "general") {
       (s.bg !== "none" ? field("Fade", "How much the background is toned down behind text.", `<input type="range" min="0" max="95" data-range="bgDim" value="${s.bgDim}">`) +
         field("Blur", "", `<input type="range" min="0" max="30" data-range="bgBlur" value="${s.bgBlur}">`) +
         field("Glass panels", "Let the background show through the sidebar and boxes.", toggle("glass")) : "");
-    if (name === "providers") html += `<p class="none">Each tool uses its own sign-in. No API keys are stored here.</p>` +
+    if (name === "providers") html += `<p class="none">Each tool uses its own sign-in. No API keys are stored here.</p><h3>When a plan runs out</h3>` +
+      field("Automatic handoff", "Carry on with another assistant, with the conversation so far. The one with the most left goes first.", toggle("handoff")) +
+      field("Fall back to local models", "When every plan is spent, use a model on this computer. It is slower and less capable.", toggle("localFallback")) +
+      field("Local model", "Used for the fallback.", `<select data-set="localModel"><option value="">First available</option></select>`) +
+      field("Local model memory", "How much a local model can hold at once. More needs more RAM.", select("localContext", [["8192", "8k"], ["16384", "16k"], ["32768", "32k"], ["65536", "64k"]])) + `<h3>Assistants</h3>` +
       Object.values(PROVIDERS).map((p) => {
         const have = installed().includes(p), on = !s.disabled.includes(p.key);
         return `<div class="card" data-p="${p.key}"><div class="head"><i style="background:${p.color}"></i><b>${p.label}</b>
@@ -177,16 +186,7 @@ export function preferences(tab = "general") {
       field("Name chats automatically", "Claude, Codex, Ollama and LM Studio write a short title after the first reply. It uses a little of your allowance.", toggle("autoName")) +
       field("Enter sends", "Off: ⌘/Ctrl+Enter sends and Enter adds a line.", toggle("enterSends")) +
       field("Show tool calls", "The files read and commands run while answering.", toggle("showTools"));
-    if (name === "memory") {
-      const list = await facts();
-      html += field("Share memory with every assistant", "These facts are sent at the start of each conversation.", toggle("memory")) +
-        `<div class="row"><input id="fact" placeholder="Add a fact about you or your work"><button class="primary" id="add">Add</button></div>
-        <div class="facts">${list.map((f, i) => `<div><span>${esc(f)}</span><button class="icon" data-forget="${i}" title="Forget">${I.close}</button></div>`).join("") || '<p class="none">Nothing remembered yet.</p>'}</div>
-        <h3>Import from another assistant</h3><p class="none">Copy the prompt, paste it into ChatGPT, Claude or Gemini, then paste the reply below. You choose what's kept.</p>
-        <div class="row"><button id="copy">Copy prompt</button><button id="scan">Scan this computer</button></div>
-        <textarea id="paste" rows="4" placeholder="Paste the reply here, one fact per line"></textarea>
-        <div class="row"><button id="review">Review</button></div><div class="found"></div>`;
-    }
+    if (name === "memory") html += `<div id="memory"></div>`;
     if (name === "rules") {
       const all = Object.values(nodes).filter((n) => n.kind !== "folder");
       html += `<h3>Every chat</h3><textarea data-set="instructions" rows="7" placeholder="e.g. Be concise. Ask before adding dependencies.">${esc(s.instructions)}</textarea>
@@ -274,6 +274,10 @@ export function preferences(tab = "general") {
       s.disabled = s.disabled.includes(key) ? s.disabled.filter((k) => k !== key) : [...s.disabled, key];
       changed(); show(name);
     });
+    const fallback = page.querySelector<HTMLSelectElement>('[data-set="localModel"]');
+    if (fallback) void Promise.all([PROVIDERS.ollama, PROVIDERS.lmstudio].map((p) => p.models(s).catch(() => []))).then((lists) => {
+      fallback.insertAdjacentHTML("beforeend", lists.flat().map(([v]) => `<option value="${esc(v)}" ${s.localModel === v ? "selected" : ""}>${esc(v)}</option>`).join(""));
+    });
     page.querySelectorAll<HTMLSelectElement>("[data-model]").forEach(async (el) => {
       const key = el.closest<HTMLElement>("[data-p]")!.dataset.p!;
       const models = await PROVIDERS[key].models(s).catch(() => []);
@@ -309,7 +313,7 @@ export function preferences(tab = "general") {
     on("[data-connect-source]", "click", async (el) => {
       const card = el.closest("[data-source]") as HTMLElement;
       const get = (f: string) => card.querySelector<HTMLInputElement>(`[data-field="${f}"]`)?.value.trim() ?? "";
-      try { await invoke("tracker_save", { kind: card.dataset.source, host: get("host"), token: get("token") }); show(name); }
+      try { await invoke("tracker_save", { kind: card.dataset.source, host: get("host"), email: get("email"), token: get("token") }); show(name); }
       catch (e) { card.querySelector("small")!.textContent = String(e); }
     });
     on("[data-forget-source]", "click", async (el) => { await invoke("tracker_forget", { kind: el.closest("[data-source]").dataset.source }).catch(() => {}); show(name); });
@@ -345,7 +349,7 @@ export function preferences(tab = "general") {
       d.close();
       dispatchEvent(new Event("wipe"));
     });
-    if (name === "memory") bindMemory();
+    if (name === "memory") void memoryView(page.querySelector("#memory")!, IMPORT, bindImport);
   };
 
   const editRule = async (id: string) => {
@@ -355,18 +359,14 @@ export function preferences(tab = "general") {
     if (v !== null) { await editNodes((all) => { if (all[id]) all[id].instructions = v.slice(0, 8000); }); show("rules"); }
   };
 
-  const bindMemory = async () => {
-    const list = await facts();
+  const IMPORT = `<h3>Import from another assistant</h3><p class="none">Copy the prompt, paste it into ChatGPT, Claude or Gemini, then paste the reply below. You choose what's kept.</p>
+    <div class="row"><button id="copy">Copy prompt</button><button id="scan">Scan this computer</button></div>
+    <textarea id="paste" rows="4" placeholder="Paste the reply here, one fact per line"></textarea>
+    <div class="row"><button id="review">Review</button></div><div class="found"></div>`;
+  const bindImport = () => {
     const q = <T extends HTMLElement = HTMLElement>(s: string) => page.querySelector<T>(s)!;
-    const addFact = async () => {
-      const v = q<HTMLInputElement>("#fact").value.trim();
-      if (v && !SECRET.test(v)) { await invoke("memory_append", { text: `\n- ${v}\n` }); show("memory"); }
-    };
-    q("#add").addEventListener("click", addFact);
-    q("#fact").addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") addFact(); });
-    page.querySelectorAll<HTMLElement>("[data-forget]").forEach((b) => b.addEventListener("click", async () => { await removeFact(list[+b.dataset.forget!]); show("memory"); }));
     q("#copy").addEventListener("click", () => { navigator.clipboard.writeText(PASTE_PROMPT); q("#copy").textContent = "Copied"; });
-    const review = (lines: { text: string; from: string }[]) => reviewImport(q(".found"), lines, list, () => show("memory"));
+    const review = async (lines: { text: string; from: string }[]) => reviewImport(q(".found"), lines, await facts(), () => show("memory"));
     q("#review").addEventListener("click", () => review(q<HTMLTextAreaElement>("#paste").value.split("\n").map((t) => ({ text: t, from: "pasted" }))));
     q("#scan").addEventListener("click", async () => {
       const files = await invoke<{ source: string; text: string }[]>("import_scan");

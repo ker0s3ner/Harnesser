@@ -1,11 +1,11 @@
 // The chat list, grouped by workspace (code) or by date (chat), with its right-click menus.
-import { running } from "./chat";
+import { redraw, running } from "./chat";
 import { I } from "./icons";
 import { esc } from "./md";
 import { ask, confirmBox, contexts, Item, menuAt } from "./menu";
 import { PROVIDERS } from "./providers";
 import { projectDialog } from "./projects";
-import { addNode, Chat, editNodes, folderFor, foldersOf, newChat, Node, nodes, removeNode, save, state, ui } from "./state";
+import { addNode, Chat, editNodes, folderFor, foldersOf, newChat, Node, nodes, removeNode, save, startFolder, state, ui } from "./state";
 import { modelTitle } from "./titles";
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -18,7 +18,35 @@ const inTree = (c: Chat) => {
   while (n?.kind === "folder") n = nodes[n.parent ?? ""];
   return n?.id ?? "";
 };
-const visible = () => state.chats.filter((c) => !c.archived && (c.messages.length || c.id === selected()));
+/** Done with: settled by hand, or left alone for a while. Pinned, running and open chats stay put. */
+export function isSettled(c: Chat) {
+  if (c.kind !== "code" || c.pinned || running.has(c.id) || !c.messages.length) return false;
+  if (c.settled !== undefined) return c.settled;
+  const days = state.settings.settleDays;
+  return !!days && c.id !== selected() && !c.unread && Date.now() - c.updated > days * 86_400_000;
+}
+
+function settle(chat: Chat, done: boolean) {
+  chat.settled = done;
+  if (done) chat.unread = false;
+  save();
+  drawSidebar();
+}
+
+let settledShown = 10;
+
+const age = (at: number) => {
+  const m = Math.max(0, (Date.now() - at) / 60_000);
+  return m < 60 ? `${Math.floor(m)}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+};
+/** Two letters for where a chat works. */
+const badgeOf = (c: Chat) => {
+  const name = nodes[c.node]?.name ?? c.cwd.split(/[/\\]/).filter(Boolean).pop() ?? "?";
+  const words = name.split(/[^a-z0-9]+/i).filter(Boolean);
+  return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+};
+
+const visible = () => state.chats.filter((c) => c.kind === state.settings.mode && !c.archived && (c.messages.length || c.id === selected()));
 
 export function setupSidebar(current: () => string, onRemove: (c: Chat) => void) {
   selected = current;
@@ -29,6 +57,9 @@ export function setupSidebar(current: () => string, onRemove: (c: Chat) => void)
     const t = e.target as HTMLElement;
     const chat = state.chats.find((c) => c.id === t.closest<HTMLElement>("[data-chat]")?.dataset.chat);
     const group = t.closest<HTMLElement>("[data-node]")?.dataset.node;
+    if (t.closest("[data-settle]") && chat) return settle(chat, !isSettled(chat));
+    if (t.closest("[data-shelf]")) { state.settings.folded.settled = !state.settings.folded.settled; save(); return drawSidebar(); }
+    if (t.closest("[data-older]")) { settledShown += 25; return drawSidebar(); }
     if (t.closest("[data-add]")) ui.show(newChat(group === "-" ? "" : group));
     else if (chat && (picked.size || e.metaKey || e.ctrlKey || e.shiftKey) && !t.closest("[data-more]")) pick(chat.id, e.shiftKey);
     else if (chat && t.closest("[data-more]")) menuAt(t.closest("[data-more]")!, chatMenu(chat));
@@ -75,6 +106,18 @@ function move(chat: Chat, node: string) {
   if (!chat.messages.length) chat.cwd = folderFor(node) || chat.cwd;
   save();
   drawSidebar();
+}
+
+/** Turn a chat into a coding session or back. The assistant starts a fresh session on its side. */
+function convert(chat: Chat) {
+  chat.kind = chat.kind === "code" ? "chat" : "code";
+  chat.node = "";
+  chat.cwd = startFolder(chat.kind);
+  chat.sessions = {};
+  save();
+  if (chat.id === selected()) state.settings.mode = chat.kind;
+  ui.refresh();
+  redraw(chat.id);
 }
 
 export async function rename(chat: Chat) {
@@ -128,10 +171,12 @@ export function chatMenu(chat: Chat): Item[] {
   return [
     { label: picked.has(chat.id) ? "Deselect" : "Select", run: () => pick(chat.id, false) },
     { label: "Open", run: () => ui.show(chat) },
+    ...(chat.kind === "code" ? [{ label: isSettled(chat) ? "Unsettle" : "Settle", disabled: !chat.messages.length || running.has(chat.id), run: () => settle(chat, !isSettled(chat)) }] : []),
     { label: chat.pinned ? "Unpin" : "Pin", run: () => { chat.pinned = !chat.pinned; save(); drawSidebar(); } },
     { label: "Rename…", run: () => rename(chat) },
     { label: "Name automatically", disabled: !chat.messages.length, run: () => { chat.named = undefined; modelTitle(chat); } },
-    { label: "Move to", sub: destinations(chat) },
+    ...(chat.kind === "code" ? [{ label: "Move to", sub: destinations(chat) }] : []),
+    { label: chat.kind === "code" ? "Turn into basic chat" : "Turn into coding session", disabled: running.has(chat.id), run: () => convert(chat) },
     { label: "Copy transcript", disabled: !chat.messages.length, run: () => { navigator.clipboard.writeText(chat.messages.filter((m) => m.role !== "tool").map((m) => `${m.role}: ${m.text}`).join("\n\n")); } },
     "-",
     { label: "Archive", disabled: !chat.messages.length, run: () => { chat.archived = true; save(); if (chat.id === selected()) ui.show(newChat(chat.node)); drawSidebar(); } },
@@ -173,6 +218,7 @@ export function nodeMenu(n: Node): Item[] {
     ...(n.kind === "project" ? [{ label: "Project settings…", run: () => projectDialog(n) }] : []),
     ...(n.kind === "project" ? [] : [{ label: "Rename…", run: async () => { const v = await ask("Rename", n.name); if (v) { await editNodes((all) => { if (all[n.id]) all[n.id].name = v.replace(/\//g, "-"); }); drawSidebar(); } } }]),
     ...(n.kind === "project" || n.kind === "sub" ? [{ label: "Move to", sub: homes(n) }] : []),
+    ...(n.kind === "project" ? [{ label: "Use account memory", checked: !n.isolated, run: async () => { await editNodes((all) => { if (all[n.id]) all[n.id].isolated = !n.isolated; }); } }] : []),
     { label: "Instructions…", run: async () => { const v = await ask(`Instructions for ${n.name}`, n.instructions ?? "", true); if (v !== null) await editNodes((all) => { if (all[n.id]) all[n.id].instructions = v.slice(0, 8000); }); } },
     ...(foldersOf(n)[0] ? [{ label: "Open terminal in folder", run: () => ui.terminal(foldersOf(n)[0]) },
                            { label: "Copy folder path", run: () => { navigator.clipboard.writeText(foldersOf(n)[0]); } }] : []),
@@ -187,16 +233,17 @@ export function drawSidebar() {
   const q = $<HTMLInputElement>("#search").value.trim().toLowerCase();
   const active = selected();
   const row = (c: Chat, depth = 0) => `<div class="item ${c.id === active ? "active" : ""} ${picked.has(c.id) ? "picked" : ""}" draggable="true" data-chat="${c.id}" style="--d:${depth}">
-    ${running.has(c.id) ? '<i class="pulse"></i>' : ""}<span title="${esc(PROVIDERS[c.provider]?.label ?? "")}">${esc(c.title)}</span>
-    <button class="icon" data-more title="More">${I.more}</button></div>`;
+    ${running.has(c.id) ? '<i class="pulse"></i>' : c.unread ? '<i class="unread" title="New reply"></i>' : ""}<span title="${esc(PROVIDERS[c.provider]?.label ?? "")}">${esc(c.title)}</span>
+    ${c.kind === "code" && c.messages.length && !running.has(c.id) ? `<button class="icon" data-settle title="Settle">${I.check}</button>` : ""}<button class="icon" data-more title="More">${I.more}</button></div>`;
   const match = (c: Chat) => !q || c.title.toLowerCase().includes(q) || c.messages.some((m) => m.text.toLowerCase().includes(q));
   const chats = visible().filter(match).sort((a, b) => b.updated - a.updated);
   pickedBar();
   const box = $("#tree");
   if (q) { box.innerHTML = chats.map((c) => row(c)).join("") || '<p class="none">No matches</p>'; return; }
+  const done = chats.filter(isSettled);
   const pinned = chats.filter((c) => c.pinned);
   let html = pinned.length ? `<h4>Pinned</h4>${pinned.map((c) => row(c)).join("")}` : "";
-  const rest = chats.filter((c) => !c.pinned);
+  const rest = chats.filter((c) => !c.pinned && !isSettled(c));
   if (state.settings.mode === "chat") {
     const day = 86_400_000, midnight = new Date().setHours(0, 0, 0, 0);
     for (const [label, from, to] of [["Today", midnight, Infinity], ["Yesterday", midnight - day, midnight], ["Earlier", 0, midnight - day]] as const) {
@@ -218,6 +265,16 @@ export function drawSidebar() {
     html += top.map((n) => node(n, 0)).join("");
     const loose = rest.filter((c) => !inTree(c));
     if (loose.length) html += group("-", "No folder", "loose", 0, () => loose.map((c) => row(c)).join(""));
+  }
+  if (done.length) {
+    const folded = !!state.settings.folded.settled;
+    html += `<button class="shelf ${folded ? "folded" : ""}" data-shelf><span>Settled</span><small>${done.length}</small>${I.chevron}</button>`;
+    if (!folded) {
+      html += done.slice(0, settledShown).map((c) => `<div class="item settled ${c.id === active ? "active" : ""}" data-chat="${c.id}" style="--d:0">
+        <i class="badge" title="${esc(nodes[c.node]?.name ?? c.cwd)}">${esc(badgeOf(c))}</i><span>${esc(c.title)}</span><time>${age(c.updated)}</time>
+        <button class="icon" data-settle title="Unsettle">${I.retry}</button></div>`).join("");
+      if (done.length > settledShown) html += `<button class="older" data-older>${I.chevron}Show ${Math.min(25, done.length - settledShown)} more</button>`;
+    }
   }
   box.innerHTML = html || '<p class="none">No chats yet</p>';
 }

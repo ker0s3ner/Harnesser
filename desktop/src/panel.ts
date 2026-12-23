@@ -2,6 +2,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { invoke, offPty, onNav, onPty, uid } from "./api";
+import { servers } from "./agent";
 import { ChatView, git, running } from "./chat";
 import { I } from "./icons";
 import { badge, Source } from "./sources";
@@ -211,15 +212,34 @@ export function openBrowser(url = "") {
     }
   };
   (t.el as any).go = go;
+  (t.el as any).id_ = t.id;
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(input.value); });
   t.el.querySelectorAll<HTMLButtonElement>("[data-nav]").forEach((b) =>
     b.addEventListener("click", () => made && invoke("browser_nav", { id: t.id, action: b.dataset.nav })));
-  onNav(t.id, (u) => { input.value = u; t.title = u.replace(/^https?:\/\//, "").split("/")[0]; draw(); });
+  onNav(t.id, (u, loading) => { if (!loading) dispatchEvent(new Event("page-loaded")); input.value = u; t.title = u.replace(/^https?:\/\//, "").split("/")[0]; draw(); });
   const observer = new ResizeObserver(() => t.sync!());
   observer.observe(view);
   t.close = () => { observer.disconnect(); invoke("browser_close", { id: t.id }); };
   t.focus = () => { if (!made) input.focus(); };
   if (url || state.settings.homepage) go(url || state.settings.homepage); else input.focus();
+}
+
+/** The browser tab for an agent: opened or brought forward, and resolved once the page has loaded. */
+export async function agentBrowser(url = ""): Promise<string> {
+  const target = url ? normalise(url) : "";
+  const loaded = new Promise<void>((resolve) => {
+    const done = () => { removeEventListener("page-loaded", done); resolve(); };
+    if (!target) return resolve();
+    addEventListener("page-loaded", done);
+    setTimeout(done, 12_000);
+  });
+  const existing = panel.tabs.find((x) => x.kind === "browser");
+  openBrowser(target);
+  const tab = panel.tabs.find((x) => x.kind === "browser")!;
+  if (!existing && !target) throw new Error("no page is open yet: use browser_open first");
+  await loaded;
+  await new Promise((r) => setTimeout(r, target ? 700 : 0)); // let scripts draw the page
+  return (tab.el as any).id_;
 }
 
 /* ----------------------------------------------------------------- side chat */
@@ -325,11 +345,12 @@ function openFiles(first = "") {
 function openTasks() {
   const t = add("tasks", "Background tasks");
   const tick = () => {
-    const rows = [...running.entries()];
+    const rows: [string, { label: string; since?: number; stop(): void }][] = [...running.entries(),
+      ...[...servers.entries()].map(([id, s]) => [id, { label: `$ ${s.command}`, stop: s.stop }] as [string, { label: string; stop(): void }])];
     t.el.innerHTML = rows.length ? `<div class="scroll rows">${rows.map(([id, r]) =>
-      `<div class="entry" data-id="${id}"><i class="pulse"></i><span>${esc(r.label)}</span><small>${Math.round((Date.now() - r.since) / 1000)}s</small><button>Stop</button></div>`).join("")}</div>`
+      `<div class="entry" data-id="${id}"><i class="pulse"></i><span>${esc(r.label)}</span><small>${r.since ? Math.round((Date.now() - r.since) / 1000) + "s" : "server"}</small><button>Stop</button></div>`).join("")}</div>`
       : '<div class="hint">Nothing is running.</div>';
-    t.el.querySelectorAll<HTMLElement>(".entry button").forEach((b) => b.addEventListener("click", () => { running.get(b.parentElement!.dataset.id!)?.stop(); }));
+    t.el.querySelectorAll<HTMLElement>(".entry button").forEach((b) => b.addEventListener("click", () => { rows.find(([id]) => id === b.parentElement!.dataset.id)?.[1].stop(); }));
   };
   const timer = setInterval(tick, 1000);
   t.close = () => clearInterval(timer);

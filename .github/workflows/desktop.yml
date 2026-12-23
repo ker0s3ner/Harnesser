@@ -55,6 +55,9 @@ jobs:
           for f in "$b"/macos/*.app.tar.gz; do
             [ -f "$f" ] && cp "$f" out/Harnesser-${{ matrix.name }}.app.tar.gz && cp "$f.sig" out/Harnesser-${{ matrix.name }}.app.tar.gz.sig
           done
+          for f in "$b"/msi/*.msi.sig; do
+            [ -f "$f" ] && cp "$f" out/Harnesser-${{ matrix.name }}.msi.sig
+          done
           for f in "$b"/nsis/*.exe.sig; do
             [ -f "$f" ] && cp "$f" out/Harnesser-${{ matrix.name }}.exe.sig
           done
@@ -80,7 +83,7 @@ jobs:
           cat > latest.js <<'JS'
           const fs = require("fs");
           const tag = process.env.GITHUB_REF_NAME, base = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${tag}/`;
-          const files = { "darwin-aarch64": "Harnesser-mac-apple-silicon.app.tar.gz", "darwin-x86_64": "Harnesser-mac-intel.app.tar.gz", "windows-x86_64": "Harnesser-windows-x64.exe" };
+          const files = { "darwin-aarch64": "Harnesser-mac-apple-silicon.app.tar.gz", "darwin-x86_64": "Harnesser-mac-intel.app.tar.gz", "windows-x86_64": "Harnesser-windows-x64.exe", "windows-x86_64-msi": "Harnesser-windows-x64.msi" };
           const platforms = {};
           for (const [key, file] of Object.entries(files))
             if (fs.existsSync(`out/${file}.sig`)) platforms[key] = { signature: fs.readFileSync(`out/${file}.sig`, "utf8").trim(), url: base + file };

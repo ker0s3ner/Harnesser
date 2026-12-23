@@ -1,7 +1,9 @@
-//! Issues and merge requests from GitLab (GitHub goes through `gh`).
+//! Issues from Jira and Linear, and issues and merge requests from GitLab (GitHub goes through `gh`).
+//! All three use a personal token, which costs nothing.
 //! A saved token is kept in the system keychain together with the address it belongs to, and is only
 //! ever sent there.
 use crate::tools::run;
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::process::Stdio;
@@ -14,7 +16,7 @@ struct Login { host: String, token: String }
 pub struct Item { id: String, title: String, url: String, meta: String, group: String }
 
 fn entry(kind: &str) -> Result<keyring::Entry, String> {
-    if !["gitlab"].contains(&kind) { return Err("unknown tracker".into()); }
+    if !["gitlab", "jira", "linear"].contains(&kind) { return Err("unknown tracker".into()); }
     keyring::Entry::new("dev.harnesser.desktop", kind).map_err(|e| e.to_string())
 }
 fn login(kind: &str) -> Option<Login> {
@@ -22,13 +24,22 @@ fn login(kind: &str) -> Option<Login> {
 }
 
 #[tauri::command]
-pub fn tracker_save(kind: String, host: String, token: String) -> Result<(), String> {
+pub fn tracker_save(kind: String, host: String, email: Option<String>, token: String) -> Result<(), String> {
     let mut host = host.trim().trim_end_matches('/').to_string();
     if kind == "gitlab" && host.is_empty() { host = "https://gitlab.com".into(); }
+    if kind == "linear" { host = "https://api.linear.app".into(); }
     if !host.starts_with("https://") { host = format!("https://{host}"); }
+    let email = email.unwrap_or_default().trim().to_string();
     // these end up inside a curl config file
-    if [&host, &token].iter().any(|s| s.contains(['"', '\\', '\n', '\r', ' '])) { return Err("spaces and quotes are not allowed".into()); }
+    if [&host, &token, &email].iter().any(|s| s.contains(['"', '\\', '\n', '\r', ' '])) { return Err("spaces and quotes are not allowed".into()); }
     if token.is_empty() || host.len() < 12 { return Err("fill in every field".into()); }
+    let token = if kind == "jira" {
+        let site = host.trim_start_matches("https://").split('/').next().unwrap_or("").to_string();
+        if !site.ends_with(".atlassian.net") { return Err("use your Jira Cloud address, like yourteam.atlassian.net".into()); }
+        if email.is_empty() { return Err("fill in every field".into()); }
+        host = format!("https://{site}");
+        B64.encode(format!("{email}:{token}"))
+    } else { token };
     let text = serde_json::to_string(&Login { host, token }).map_err(|e| e.to_string())?;
     entry(&kind)?.set_password(&text).map_err(|e| e.to_string())
 }
@@ -38,7 +49,7 @@ pub fn tracker_forget(kind: String) -> Result<(), String> {
     entry(&kind)?.delete_credential().map_err(|e| e.to_string())
 }
 
-/// Which services can be asked, and the address GitLab is connected to.
+/// Which services can be asked, and the address each is connected to.
 /// GitHub is missing (null) without `gh`, "" when signed out, otherwise the account name.
 #[tauri::command]
 pub async fn tracker_status() -> Value {
@@ -46,12 +57,18 @@ pub async fn tracker_status() -> Value {
         Ok(_) => Some(run("gh", &["api", "user", "-q", ".login"], None, 12).await.map(|s| s.trim().to_string()).unwrap_or_default()),
         Err(_) => None,
     };
-    json!({ "github": github, "gitlab": login("gitlab").map(|l| l.host) })
+    json!({ "github": github, "gitlab": login("gitlab").map(|l| l.host),
+        "jira": login("jira").map(|l| l.host), "linear": login("linear").map(|_| "your Linear account".to_string()) })
 }
 
 /// curl with its settings on stdin, so the token never shows up in the process list.
-async fn call(url: &str, header: (&str, String)) -> Result<Value, String> {
-    let config = format!("url = \"{url}\"\nheader = \"{}: {}\"\n", header.0, header.1);
+async fn call(url: &str, header: (&str, String), body: Option<Value>) -> Result<Value, String> {
+    let mut config = format!("url = \"{url}\"\nheader = \"{}: {}\"\n", header.0, header.1);
+    if let Some(body) = body {
+        // inside a quoted config value curl reads \\ and \" back as \ and "
+        let body = body.to_string().replace('\\', "\\\\").replace('"', "\\\"");
+        config += &format!("header = \"Content-Type: application/json\"\ndata = \"{body}\"\n");
+    }
     let mut c = tokio::process::Command::new("curl");
     c.args(["-sS", "--fail", "--max-time", "20", "-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
@@ -86,7 +103,7 @@ async fn gitlab(list: &str, folders: Vec<String>) -> Result<Vec<Item>, String> {
         let Some(project) = gitlab_project(&folder, &l.host).await else { continue };
         if seen.contains(&project) { continue; }
         let url = format!("{}/api/v4/projects/{}/{what}?state=opened&per_page=30", l.host, encode(&project));
-        for i in call(&url, ("PRIVATE-TOKEN", l.token.clone())).await?.as_array().into_iter().flatten() {
+        for i in call(&url, ("PRIVATE-TOKEN", l.token.clone()), None).await?.as_array().into_iter().flatten() {
             out.push(Item { id: format!("{}{}", if list == "pr" { "!" } else { "#" }, i["iid"]), title: text(&i["title"]),
                 url: text(&i["web_url"]), meta: text(&i["author"]["name"]), group: project.clone() });
         }
@@ -95,10 +112,38 @@ async fn gitlab(list: &str, folders: Vec<String>) -> Result<Vec<Item>, String> {
     Ok(out)
 }
 
+/// Unfinished Jira issues assigned to you.
+async fn jira() -> Result<Vec<Item>, String> {
+    let l = login("jira").ok_or("Jira is not connected")?;
+    let jql = encode("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC");
+    let url = format!("{}/rest/api/3/search/jql?jql={jql}&fields=summary,status,project&maxResults=50", l.host);
+    let found = call(&url, ("Authorization", format!("Basic {}", l.token)), None).await?;
+    Ok(found["issues"].as_array().into_iter().flatten().map(|i| {
+        let key = text(&i["key"]);
+        Item { url: format!("{}/browse/{key}", l.host), id: key, title: text(&i["fields"]["summary"]),
+            meta: text(&i["fields"]["status"]["name"]), group: text(&i["fields"]["project"]["name"]) }
+    }).collect())
+}
+
+/// Unfinished Linear issues assigned to you.
+async fn linear() -> Result<Vec<Item>, String> {
+    let l = login("linear").ok_or("Linear is not connected")?;
+    let query = r#"query { viewer { assignedIssues(first: 50, orderBy: updatedAt, filter: { state: { type: { nin: ["completed", "canceled"] } } }) {
+        nodes { identifier title url state { name } team { name } } } } }"#;
+    let found = call("https://api.linear.app/graphql", ("Authorization", l.token.clone()), Some(json!({ "query": query }))).await?;
+    if let Some(e) = found["errors"][0]["message"].as_str() { return Err(e.to_string()); }
+    Ok(found["data"]["viewer"]["assignedIssues"]["nodes"].as_array().into_iter().flatten().map(|i| Item {
+        id: text(&i["identifier"]), title: text(&i["title"]), url: text(&i["url"]), meta: text(&i["state"]["name"]), group: text(&i["team"]["name"]),
+    }).collect())
+}
+
 #[tauri::command]
 pub async fn tracker_items(kind: String, list: String, folders: Vec<String>) -> Result<Vec<Item>, String> {
     match kind.as_str() {
         "gitlab" => gitlab(&list, folders).await,
+        "jira" if list == "issue" => jira().await,
+        "linear" if list == "issue" => linear().await,
+        "jira" | "linear" => Ok(Vec::new()),
         _ => Err("unknown tracker".into()),
     }
 }

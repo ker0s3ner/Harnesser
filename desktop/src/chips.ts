@@ -11,22 +11,27 @@ const TYPES: Record<string, [string, string]> = {
 };
 const ATOM = '<svg class="ficon" viewBox="0 0 16 16" fill="none" stroke="#4bb8d8" stroke-width="1.1"><ellipse cx="8" cy="8" rx="7" ry="2.7"/><ellipse cx="8" cy="8" rx="7" ry="2.7" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.7" transform="rotate(120 8 8)"/><circle cx="8" cy="8" r="1.4" fill="#4bb8d8"/></svg>';
 const CUBE = '<svg class="ficon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 1.5 14 5v6l-6 3.5L2 11V5zM2 5l6 3.5L14 5M8 8.5v6"/></svg>';
-const icon = (ext: string) => (ext === "tsx" || ext === "jsx" ? ATOM : `<i class="ficon" style="background:${TYPES[ext][1]}">${esc(TYPES[ext][0])}</i>`);
+/** The badge for a file, by its extension. */
+export const icon = (file: string) => {
+  const ext = file.split(".").pop()!.toLowerCase(), [short, color] = TYPES[ext] ?? ["·", "#7b7a83"];
+  return ext === "tsx" || ext === "jsx" ? ATOM : `<i class="ficon" style="background:${color}">${esc(short)}</i>`;
+};
 const EXT = Object.keys(TYPES).concat("tsx", "jsx").sort((a, b) => b.length - a.length).join("|");
 const FILE = `(?:[\\w.@~-]*/)*[\\w@-][\\w.@-]*\\.(?:${EXT})(?![\\w.-]*\\w)`;
 
 // skills installed for Claude and Codex, read once
-const skills = new Map<string, string>();
-let asked = false;
-export async function loadSkills() {
-  if (asked) return;
-  asked = true;
+export const skills = new Map<string, string>();
+export const skillFiles = new Map<string, string>();
+let asked: Promise<void> | null = null;
+export const loadSkills = () => (asked ??= readSkills());
+async function readSkills() {
   for (const dir of [".claude/skills", ".codex/skills", ".agents/skills"]) {
     const list = await invoke<{ name: string; dir: boolean }[]>("fs_list", { path: `${env.home}/${dir}` }).catch(() => []);
     for (const e of (list ?? []).slice(0, 300)) {
       if (!e.dir) continue;
       const text = await invoke<string>("fs_read", { path: `${env.home}/${dir}/${e.name}/SKILL.md` }).catch(() => "");
       const described = /^description:\s*[">|]?-?\s*([\s\S]*?)(?=\n[\w-]+:|\n---)/m.exec(text)?.[1] ?? "";
+      if (text) skillFiles.set(e.name, `${env.home}/${dir}/${e.name}/SKILL.md`);
       if (text) skills.set(e.name, described.replace(/\s+/g, " ").replace(/"$/, "").trim().slice(0, 300));
     }
   }
@@ -40,7 +45,7 @@ function fileChip(path: string): HTMLElement {
   b.className = "fchip";
   b.dataset.file = path;
   const name = path.split("/").pop()!;
-  b.innerHTML = `${icon(name.split(".").pop()!.toLowerCase())}<span>${esc(name)}</span>`;
+  b.innerHTML = `${icon(name)}<span>${esc(name)}</span>`;
   return b;
 }
 function skillChip(name: string): HTMLElement {
@@ -63,7 +68,7 @@ export function chips(box: HTMLElement) {
   const find = new RegExp(`(?<=^|[\\s(\\["'])(?:(${FILE})${named.length ? `|/?(${named.join("|")})(?![\\w-])` : ""})`, "gi");
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   const texts: Text[] = [];
-  while (walker.nextNode()) if (!walker.currentNode.parentElement!.closest("a, pre, code, button, .katex, .chart, summary")) texts.push(walker.currentNode as Text);
+  while (walker.nextNode()) if (!walker.currentNode.parentElement!.closest("a, pre, code, button, .katex, .chart, summary, .mention")) texts.push(walker.currentNode as Text);
   for (const node of texts) {
     const text = node.textContent!;
     let last = 0;

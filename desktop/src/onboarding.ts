@@ -6,7 +6,8 @@ import { esc } from "./md";
 import { applyLook, INSTALL, reviewImport } from "./prefs";
 import { folderName, pickFolder } from "./projects";
 import { PROVIDERS } from "./providers";
-import { addNode, env, facts, installed, newChat, nodes, save, shortPath, state, ui, usable } from "./state";
+import { addNode, env, installed, newChat, nodes, save, shortPath, state, ui, usable } from "./state";
+import { facts } from "./memory";
 
 const STEPS = ["welcome", "assistants", "project", "look", "memory"] as const;
 

@@ -2,6 +2,7 @@
 //! Harnesser desktop: the native side. It runs the assistant CLIs, terminals, browser webviews and the
 //! iOS Simulator. All provider-specific logic (arguments, output parsing) lives in the interface.
 
+mod agent;
 mod browser;
 mod procs;
 mod sim;
@@ -13,6 +14,8 @@ mod models;
 mod voice;
 mod update;
 mod usage;
+
+use tauri::Manager;
 
 fn main() {
     procs::fix_path(); // apps opened from Finder / Explorer don't inherit the shell's PATH
@@ -27,7 +30,8 @@ fn main() {
             procs::env_info, procs::proc_start, procs::proc_capture, procs::shell_start, procs::proc_stdin,
             procs::proc_kill, procs::http_get, procs::http_stream,
             term::pty_open, term::pty_write, term::pty_resize, term::pty_close,
-            browser::browser_open, browser::browser_bounds, browser::browser_nav, browser::browser_close,
+            browser::browser_open, browser::browser_bounds, browser::browser_nav, browser::browser_close, browser::browser_eval,
+            agent::agent_read, agent::agent_write, agent::agent_list, agent::agent_search,
             sim::sim_list, sim::sim_boot, sim::sim_shot, sim::sim_action,
             store::store_read, store::store_write, store::memory_append, store::chat_log,
             store::import_scan, store::save_image, store::fs_list, store::fs_read, store::codex_limits,
@@ -37,6 +41,9 @@ fn main() {
             voice::voice_ready, voice::voice_download, voice::voice_transcribe, models::hf_search, models::hf_files, tools::provider_updates, tools::provider_update,
             update::app_version, update::update_check, update::update_install,
         ])
-        .run(tauri::generate_context!())
-        .expect("Harnesser failed to start");
+        .build(tauri::generate_context!())
+        .expect("Harnesser failed to start")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event { app.state::<procs::Procs>().kill_all(); }
+        });
 }

@@ -7,7 +7,9 @@ import { dialog } from "./menu";
 import { folderName } from "./projects";
 import { Chat, foldersOf, newChat, nodes, ui } from "./state";
 
-export const TRACKERS: Record<string, string> = { github: "GitHub", gitlab: "GitLab" };
+export const TRACKERS: Record<string, string> = { github: "GitHub", gitlab: "GitLab", jira: "Jira", linear: "Linear" };
+/** These have issues only. */
+const ISSUES_ONLY = ["jira", "linear"];
 export const trackerStatus = () => invoke<Record<string, string | null>>("tracker_status").then((s) => s ?? {}).catch(() => ({} as Record<string, string | null>));
 
 type Item = { id: string; title: string; url: string; meta: string; group: string; folder?: string };
@@ -43,13 +45,14 @@ export async function githubPage(kind: "pr" | "issue", chat: Chat) {
   let shown: Item[] = [];
 
   const load = async () => {
+    if (kind === "pr" && ISSUES_ONLY.includes(source)) source = "github";
     const from = source;
-    head.innerHTML = `<span class="crumb">${kind === "pr" ? "Pull requests" : "Issues"}</span><i>/</i><div class="seg">${Object.entries(TRACKERS).map(([k, label]) => `<button data-from="${k}" class="${k === from ? "on" : ""}">${label}</button>`).join("")}</div>
+    head.innerHTML = `<span class="crumb">${kind === "pr" ? "Pull requests" : "Issues"}</span><i>/</i><div class="seg">${Object.entries(TRACKERS).filter(([k]) => kind === "issue" || !ISSUES_ONLY.includes(k)).map(([k, label]) => `<button data-from="${k}" class="${k === from ? "on" : ""}">${label}</button>`).join("")}</div>
       <span class="grow"></span><button data-connect>Connections</button><button class="icon" data-reload title="Read again">${I.retry}</button><button class="icon" data-close title="Close">${I.close}</button>`;
     body.innerHTML = '<p class="none">Loading…</p>';
     let html = "";
     try {
-      if (from === "gitlab" && !status.gitlab) html = `<p class="none">GitLab isn't connected yet.</p>`;
+      if (from !== "github" && !status[from]) html = `<p class="none">${TRACKERS[from]} isn't connected yet. Press Connections and paste a token; it costs nothing.</p>`;
       else {
         const items = from === "github" ? await github(kind, folders) : await invoke<Item[]>("tracker_items", { kind: from, list: kind, folders });
         if (from !== source) return;
@@ -83,7 +86,7 @@ export async function githubPage(kind: "pr" | "issue", chat: Chat) {
     d.close();
     if (b.dataset.open) return ui.browser(item.url);
     const node = Object.values(nodes).find((n) => item.folder && foldersOf(n).includes(item.folder));
-    ui.show(newChat(node?.id ?? ""));
+    ui.show(newChat(node?.id ?? "", undefined, "code"));
     // left in the box for you to edit: nothing is sent until you press Enter
     dispatchEvent(new CustomEvent("draft", { detail: `Work on ${TRACKERS[source]} ${kind === "pr" ? "pull request" : "issue"} ${item.id}: ${item.title}${item.url ? `\n${item.url}` : ""}` }));
   });

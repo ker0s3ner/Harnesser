@@ -6,13 +6,20 @@ import { esc, render } from "./md";
 import { contexts, Item, menuAt } from "./menu";
 import { chart } from "./chart";
 import { dictate } from "./voice";
-import { chipCards, chips, loadSkills } from "./chips";
+import { chipCards, chips } from "./chips";
+import { attach, blocked, command, expand, paint, prepare } from "./mention";
+import { logo } from "./logo";
 import { cite, hoverCards, Source } from "./sources";
 import { Ev, PROVIDERS, Turn } from "./providers";
 import { buddy, walker, walkerFrames } from "./buddies";
 import { cap, effortsFor, loadCatalog, modelName } from "./picker";
 import { exhausted, refreshUsage, windows } from "./usage";
 import { briefing, Chat, chatById, env, foldersOf, installed, Msg, nodes, save, shortPath, state, ui } from "./state";
+import { Host } from "./agent";
+import { isSpent, markSpent, moveTo, successor } from "./handoff";
+import { isLimit } from "./limits";
+import { updateMemory } from "./memory";
+import { confirmBox } from "./menu";
 import { modelTitle, quickTitle } from "./titles";
 
 type Running = { stop(): void; input?(text: string): void; label: string; since: number; phase?: string };
@@ -32,6 +39,7 @@ const GUIDE = [
   "You are answering inside Harnesser, a desktop app that renders Markdown, LaTeX ($inline$ and $$display$$) and native charts.",
   "For a graph or chart, do not generate image files. Write a fenced block tagged chart containing only JSON:",
   '{"type":"line", "bar" or "scatter","title":"...","xLabel":"...","yLabel":"... (unit)","x":[labels or numbers],"series":[{"name":"...","data":[numbers, one per x],"labels":["name of a notable point or empty"]}],"log":false,"trend":false,"source":"where the data is from"}',
+  "For work with three or more steps, keep a task list with your todo or task-list tool and update it as each step finishes.",
   "At most 4 series and one shared y axis. Always name both axes. Use log for values spanning many orders of magnitude, trend for a fitted line, and label only a few notable points.",
   "When you use facts from the web, cite each one right after its sentence as a Markdown link [Site name](https://...), using only addresses you actually opened or found.",
   "To illustrate, you may embed ![description](https://upload.wikimedia.org/...) images, only with addresses you actually found.",
@@ -44,28 +52,39 @@ export function ago(at?: number): string {
 }
 
 export class ChatView {
-  log!: HTMLElement; input!: HTMLTextAreaElement; files: Turn["images"] = []; queued = false; branch = ""; shown = -1;
+  log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; queued = false; branch = ""; shown = -1;
   el = document.createElement("div");
 
   constructor(public chat: Chat) {
     this.el.className = "chat";
     this.el.innerHTML = `<div class="log"></div>
       <div class="hero"><div class="mark"><img src="/mark.png" alt=""></div><h1></h1></div>
-      <div class="dock"><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
-        <textarea rows="1"></textarea>
+      <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
+        <div class="typing"><div class="mirror" aria-hidden="true"></div><textarea rows="1"></textarea></div><div class="warn" hidden></div>
         <div class="row status">
-          <button class="icon" data-a="attach" title="Attach images">${I.plus}</button>
+          <button class="icon" data-a="attach" title="Add images, or turn memory off">${I.plus}</button>
           <button data-a="folder" class="folder"></button><button data-a="branch" class="branch" hidden></button>
           <button data-a="yolo" class="yolo"></button><span class="grow"></span>
-          <span class="meter"></span><button data-a="model" class="model"></button><button data-a="effort" class="effort"></button>
+          <button data-a="memory" class="nomemory" title="This chat neither reads nor adds to memory" hidden>Memory off</button><span class="meter"></span><button data-a="model" class="model"></button><button data-a="effort" class="effort"></button>
           <button class="icon mic" data-a="mic" title="Dictate (⌘⇧D)">${I.mic}</button><button class="send" data-a="send" title="Send"></button>
         </div></div></div>
       <input type="file" accept="image/*" multiple hidden />`;
     this.log = this.el.querySelector(".log")!;
     this.input = this.el.querySelector("textarea")!;
     const picker = this.el.querySelector<HTMLInputElement>("input[type=file]")!;
+    this.log.addEventListener("scroll", () => this.jump(), { passive: true });
+    new ResizeObserver(() => this.jump()).observe(this.log);
+    this.el.querySelector(".jump")!.addEventListener("click", () => this.log.scrollTo({ top: this.log.scrollHeight, behavior: "smooth" }));
+    this.el.querySelector(".todos")!.addEventListener("click", (e) => {
+      if (!(e.target as HTMLElement).closest("header")) return;
+      state.settings.folded.todos = !state.settings.folded.todos;
+      save();
+      redraw();
+    });
     this.input.addEventListener("input", () => this.fit());
+    this.mentions = attach(this.input, () => this.chat);
     this.input.addEventListener("keydown", (e) => {
+      if (this.mentions.key(e)) return;
       const send = state.settings.enterSends ? !e.shiftKey : e.metaKey || e.ctrlKey;
       if (e.key === "Enter" && send && !e.isComposing) { e.preventDefault(); this.send(); }
       if (e.key === "Escape") running.get(this.chat.id)?.stop();
@@ -78,7 +97,9 @@ export class ChatView {
     const controls = (e: Event) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a]");
       const a = b?.dataset.a;
-      if (a === "attach") picker.click();
+      if (a === "attach") menuAt(b!, [{ label: "Add images…", run: () => picker.click() },
+        { label: "Memory", checked: state.settings.memory && !this.chat.noMemory, disabled: !state.settings.memory, run: () => this.toggleMemory() }]);
+      if (a === "memory") this.toggleMemory();
       if (a === "mic") void this.mic();
       if (a === "model") ui.modelPicker(this.chat, b!);
       if (a === "effort") menuAt(b!, ["", ...effortsFor(this.chat.provider, this.chat.model)].map((x) => ({ label: cap(x), level: x, checked: this.chat.effort === x, run: () => { this.chat.effort = x; save(); this.status(); } })));
@@ -91,6 +112,7 @@ export class ChatView {
     this.el.querySelector(".hero")!.addEventListener("click", controls);
     this.log.addEventListener("click", (e) => {
       const t = e.target as HTMLElement;
+      if (t.closest('[data-m="memory"]')) return ui.prefs("memory");
       const held = t.closest<HTMLElement>("button.held");
       if (held) {
         e.preventDefault();
@@ -125,14 +147,39 @@ export class ChatView {
     contexts.set(this.log, (t) => this.menu(t));
     hoverCards(this.log, (url) => ui.browser(url));
     chipCards(this.log);
-    void loadSkills().then(() => this.draw());
+    void prepare(chat.cwd).then(() => this.draw());
     views.add(this);
     this.draw();
     this.refreshBranch();
   }
 
+  toggleMemory() {
+    this.chat.noMemory = !this.chat.noMemory;
+    this.chat.sessions = {}; // a running session has already been told, or not
+    save();
+    this.status();
+  }
+
   destroy() { views.delete(this); this.el.remove(); }
   focus() { this.input.focus(); }
+
+  /** The way back down, offered once you have scrolled away from the newest message. */
+  jump() {
+    this.el.querySelector<HTMLElement>(".jump")!.hidden = !this.chat.messages.length || this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 120;
+  }
+
+  /** What the assistant has planned and how far along it is. */
+  tasks() {
+    const box = this.el.querySelector<HTMLElement>(".todos")!, list = this.chat.todos ?? [];
+    const done = list.filter((t) => t.status === "completed").length, busy = running.has(this.chat.id);
+    box.hidden = !list.length || (done === list.length && !busy);
+    if (box.hidden) return;
+    const now = list.find((t) => t.status === "in_progress"), folded = !!state.settings.folded.todos;
+    box.classList.toggle("folded", folded);
+    const html = `<header><b>Tasks</b><small>${done} of ${list.length}</small><span>${folded && now ? esc(now.active ?? now.text) : ""}</span>${I.chevron}</header>` +
+      (folded ? "" : `<ul>${list.map((t) => `<li class="${t.status}${busy ? " busy" : ""}"><i>${t.status === "completed" ? I.check : ""}</i><span>${esc(t.status === "in_progress" && busy ? t.active ?? t.text : t.text)}</span></li>`).join("")}</ul>`);
+    if (box.innerHTML !== html) box.innerHTML = html;
+  }
 
   folderItems(): Item[] {
     const known = [...new Set(Object.values(nodes).flatMap(foldersOf))].slice(0, 20);
@@ -177,6 +224,7 @@ export class ChatView {
     this.input.style.height = "auto";
     this.input.style.height = Math.min(this.input.scrollHeight, 220) + "px";
     this.el.querySelector(".composer")!.classList.toggle("shell", this.input.value.startsWith("!"));
+    this.mentions.draw();
     this.status();
   }
 
@@ -232,7 +280,8 @@ export class ChatView {
         const who = [PROVIDERS[m.provider ?? ""]?.label, m.model, ago(m.at)].filter(Boolean).join(" · ");
         out.push(`<div class="msg ai" data-n="${n}">${render(m.text)}<div class="actions"><button class="icon" data-m="copy" title="Copy">${I.copy}</button>
           <button class="icon" data-m="retry" title="Retry">${I.retry}</button><span>${esc(who)}</span></div></div>`);
-      } else if (m.role === "shell") out.push(`<pre class="msg shell" data-n="${n}">${esc(m.text)}</pre>`);
+      } else if (m.role === "note" && m.text === "Memory updated") out.push(`<button class="msg memnote" data-m="memory">${I.memory}Memory updated</button>`);
+      else if (m.role === "shell") out.push(`<pre class="msg shell" data-n="${n}">${esc(m.text)}</pre>`);
       else out.push(`<div class="msg ${m.role}" data-n="${n}">${esc(m.text)}</div>`);
     });
     flush();
@@ -261,6 +310,7 @@ export class ChatView {
       b.textContent = `Show picture from ${new URL(img.dataset.src).hostname}`;
       img.replaceWith(b);
     });
+    this.log.querySelectorAll<HTMLElement>(".msg.user > div").forEach((d) => { if (/(^|\s)[@$]|^\//.test(d.textContent!)) d.innerHTML = paint(d.textContent!, true); });
     this.log.querySelectorAll<HTMLElement>(".msg.ai, .msg.user > div").forEach(chips);
     this.log.querySelectorAll<HTMLElement>(".msg.ai").forEach((msg) => {
       const list = cite(msg);
@@ -288,6 +338,8 @@ export class ChatView {
       if (first && !first.previousSibling?.textContent?.trim()) li.classList.add("pictured");
     });
     if (stick) this.log.scrollTop = this.log.scrollHeight;
+    this.tasks();
+    this.jump();
     this.status();
   }
 
@@ -301,10 +353,11 @@ export class ChatView {
   status() {
     const c = this.chat, p = PROVIDERS[c.provider];
     const q = (s: string) => this.el.querySelector<HTMLElement>(s)!;
-    q(".model").innerHTML = `${buddy(c.provider)}<span>${esc(modelName(c.provider, c.model))}</span>`;
+    q(".model").innerHTML = `${logo(c.provider)}<span>${esc(modelName(c.provider, c.model))}</span>`;
     q(".model").classList.toggle("spent", !!exhausted(c.provider));
     q(".model").title = `${p?.label ?? c.provider} — change model`;
     q(".effort").textContent = cap(c.effort);
+    q(".nomemory").hidden = !c.noMemory;
     q(".effort").hidden = !effortsFor(c.provider, c.model).length;
     // the box wears the thinking level, and the visitor is whoever you're talking to
     q(".composer").dataset.effort = effortsFor(c.provider, c.model).length ? c.effort : "";
@@ -313,7 +366,8 @@ export class ChatView {
     q(".yolo").innerHTML = `${I.shield}<span>${state.settings.yolo ? "Bypass" : "Ask first"}</span>`;
     q(".yolo").title = state.settings.yolo ? "Runs commands and edits without asking" : "May edit files in this folder only";
     q(".yolo").classList.toggle("on", state.settings.yolo);
-    const code = state.settings.mode === "code";
+    const code = c.kind === "code";
+    q(".yolo").hidden = !code;
     q(".folder").innerHTML = `${I.folder} ${esc(c.cwd.split(/[/\\]/).filter(Boolean).pop() ?? "/")}`;
     q(".folder").title = c.cwd;
     const fresh = !c.messages.length, hour = new Date().getHours();
@@ -325,6 +379,9 @@ export class ChatView {
     q(".branch").hidden = !code || !this.branch;
     q(".branch").innerHTML = `${I.branch} ${esc(this.branch)}`;
     const busy = running.has(c.id) && !this.input.value;
+    const warn = blocked(c, this.input.value);
+    q(".warn").textContent = warn;
+    q(".warn").hidden = !warn;
     q(".send").innerHTML = busy ? I.stop : I.send;
     q(".send").classList.toggle("idle", !busy && !this.input.value.trim() && !this.files.length);
     const meter: string[] = [];
@@ -344,6 +401,7 @@ export class ChatView {
     if (!text && !this.files.length) return;
     this.input.value = "";
     this.fit();
+    if (command(this.chat, text)) return;
     if (text.startsWith("!")) shell(this.chat, text.slice(1).trim());
     else {
       const files = this.files;
@@ -359,6 +417,8 @@ const changed = (chat: Chat) => views.forEach((v) => v.chat.id === chat.id && v.
 function finish(chat: Chat) {
   running.delete(chat.id);
   chat.updated = Date.now();
+  chat.settled = undefined;
+  if (ui.active() !== chat.id) chat.unread = true;
   save();
   changed(chat);
   views.forEach((v) => v.chat.id === chat.id && v.refreshBranch());
@@ -394,16 +454,23 @@ function shell(chat: Chat, command: string) {
 }
 
 /** Earlier turns, for a provider that has no session of its own for this chat. */
-function transcript(chat: Chat, prompt: string): string {
+function transcript(messages: Msg[], prompt: string): string {
   const past: string[] = [];
   let size = 0;
-  for (const m of [...chat.messages].reverse()) {
+  for (const m of [...messages].reverse()) {
     if (m.role !== "user" && m.role !== "assistant") continue;
     const line = `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`;
     if ((size += line.length) > 14_000) break;
     past.unshift(line);
   }
   return past.length ? `[Earlier conversation, possibly with a different assistant — continue it]\n${past.join("\n\n")}\n\n[New message]\nUser: ${prompt}` : prompt;
+}
+
+/** What an assistant that ran out had already done, so the next one doesn't do it twice. */
+function progress(since: Msg[], todos: Chat["todos"]): string {
+  const done = since.filter((m) => m.role === "tool" || m.role === "assistant").map((m) => (m.role === "tool" ? `- ${m.text}` : m.text)).join("\n") +
+    (todos?.length ? `\nTask list: ${todos.map((t) => `${t.text} (${t.status})`).join("; ")}` : "");
+  return done ? `\n\n[Another assistant started on this and ran out of usage partway. Check the current state of the files before redoing anything. So far:]\n${done.slice(-6000)}` : "";
 }
 
 function announce(chat: Chat, what: string) {
@@ -417,65 +484,126 @@ function announce(chat: Chat, what: string) {
   setTimeout(() => note.remove(), 6000);
 }
 
-export async function turn(chat: Chat, prompt: string, images: Turn["images"] = []) {
-  const provider = PROVIDERS[chat.provider];
-  if (!provider || !installed().includes(provider)) {
-    chat.messages.push({ role: "error", text: `${provider?.label ?? chat.provider} isn't installed — pick another model.` });
-    return finish(chat);
+const hostFor = (chat: Chat): Host => ({
+  confirm: (title, detail) => {
+    if (!document.hasFocus() && state.settings.notify) invoke("notify", { title: "Waiting for you", body: chat.title });
+    return confirmBox(title, `${chat.title}\n\n${detail}`, "Allow");
+  },
+  browser: (url) => ui.agentBrowser(url),
+});
+
+/** Sends a message and resolves once the reply is over: true if it ended well. */
+export async function turn(chat: Chat, prompt: string, images: Turn["images"] = []): Promise<boolean> {
+  const present = (key: string) => installed().some((p) => p.key === key);
+  if (!present(chat.provider)) {
+    chat.messages.push({ role: "error", text: `${PROVIDERS[chat.provider]?.label ?? chat.provider} isn't installed — pick another model.` });
+    finish(chat);
+    return false;
   }
-  const key = provider.key;
-  const session = provider.resumes ? chat.sessions[key] ?? "" : "";
-  const send = session ? prompt : transcript(chat, prompt);
   const first = !chat.messages.some((m) => m.role === "assistant");
   if (chat.title === "New chat") chat.title = quickTitle(prompt);
+  const at = chat.messages.length;
+  // a finished list belongs to the last request
+  if (chat.todos?.every((t) => t.status === "completed")) chat.todos = undefined;
   chat.messages.push({ role: "user", text: prompt, images: images.map((i) => `data:${i.mime};base64,${i.data}`) });
+  chat.settled = undefined;
   let stopped = false, stop = () => {};
   const run: Running = { label: chat.title, since: Date.now(), phase: "Thinking", stop: () => { stopped = true; stop(); } };
   running.set(chat.id, run);
   changed(chat);
   ui.refresh();
 
-  let reply: Msg | null = null, answer = "";
-  const emit = (e: Ev) => {
-    if (e.kind === "session") chat.sessions[key] = e.id;
-    else if (e.kind === "phase") run.phase = e.text;
-    else if (e.kind === "text") {
-      run.phase = "Writing";
-      if (!reply) chat.messages.push((reply = { role: "assistant", text: "", provider: key, model: chat.model, at: Date.now() }));
-      reply.text += e.text;
-      answer += e.text;
-    } else if (e.kind === "tool") { run.phase = /search|fetch/i.test(e.text.split(":")[0]) ? "Searching the web" : `Running ${e.text.split(":")[0]}`; reply = null; chat.messages.push({ role: "tool", text: e.text }); }
-    else if (e.kind === "limits") Object.assign(state.limits, e.windows);
-    else if (e.kind === "usage") { chat.tokens = e.input + e.output; chat.cost = (chat.cost ?? 0) + (e.cost ?? 0); }
-    else {
-      reply = null;
-      chat.messages.push({ role: "error", text: e.text });
-      const id = `${key}/${chat.model}`;
-      if (chat.model && /usage credits|insufficient (credits|balance|quota)/i.test(e.text) && !state.settings.paid.includes(id)) state.settings.paid.push(id);
-    }
+  let reply: Msg | null = null, answer = "", failed = false, limit = "";
+  const tried = new Set<string>();
+
+  /** Hands the message to whoever is next; false when there is nobody. */
+  const handOver = async (why: string) => {
+    tried.add(chat.provider);
+    const next = await successor(tried);
+    if (!next) return false;
+    const from = PROVIDERS[chat.provider].label;
+    moveTo(chat, next.key, next.model);
+    const local = PROVIDERS[next.key].local ? ` · running ${next.model} on this computer` : "";
+    chat.messages.push({ role: "note", text: `${from} ${why} — continued in ${PROVIDERS[next.key].label}${local}` });
     changed(chat);
+    return true;
   };
 
   try {
-    let model = chat.model;
-    if (!model && (provider.local || key === "qwen")) model = (await provider.models(state.settings))[0]?.[0] ?? "";
-    const memory = session ? "" : await briefing(chat);
-    if (!stopped) {
-      const proc = provider.run({ prompt: send, model, effort: chat.effort, session, cwd: chat.cwd, yolo: state.settings.yolo, guide: GUIDE,
-                                 memory, images, urls: state.settings }, emit);
+    while (!stopped) {
+      const key = chat.provider, provider = PROVIDERS[key];
+      if (state.settings.handoff && isSpent(key) && (await handOver("is out of usage"))) continue;
+      const session = provider.resumes ? chat.sessions[key] ?? "" : "";
+      const full = await expand(chat, prompt);
+      const send = session ? full : transcript(chat.messages.slice(0, at), full) + (tried.size ? progress(chat.messages.slice(at + 1), chat.todos) : "");
+      const emit = (e: Ev) => {
+        if (e.kind === "session") chat.sessions[key] = e.id;
+        else if (e.kind === "phase") run.phase = e.text;
+        else if (e.kind === "text") {
+          run.phase = "Writing";
+          if (!reply) chat.messages.push((reply = { role: "assistant", text: "", provider: key, model: chat.model, at: Date.now() }));
+          reply.text += e.text;
+          answer += e.text;
+        } else if (e.kind === "tool") { run.phase = /search|fetch/i.test(e.text.split(":")[0]) ? "Searching the web" : `Running ${e.text.split(":")[0]}`; reply = null; chat.messages.push({ role: "tool", text: e.text }); }
+        else if (e.kind === "todos") { chat.todos = e.todos; reply = null; }
+        else if (e.kind === "limits") Object.assign(state.limits, e.windows);
+        else if (e.kind === "usage") { chat.tokens = e.input + e.output; chat.cost = (chat.cost ?? 0) + (e.cost ?? 0); }
+        else {
+          reply = null;
+          const id = `${key}/${chat.model}`;
+          if (chat.model && /usage credits|insufficient (credits|balance|quota)/i.test(e.text) && !state.settings.paid.includes(id)) state.settings.paid.push(id);
+          if (isLimit(e.text)) limit = e.text; // held back: someone else may be able to carry on
+          else { failed = true; chat.messages.push({ role: "error", text: e.text }); }
+        }
+        changed(chat);
+      };
+
+      let model = chat.model;
+      if (!model && (provider.local || key === "qwen")) model = (await provider.models(state.settings))[0]?.[0] ?? "";
+      const memory = session ? "" : await briefing(chat);
+      if (stopped) break;
+      limit = "";
+      failed = false;
+      reply = null;
+      const proc = provider.run({ prompt: send, model, effort: chat.effort, session, cwd: chat.cwd, yolo: chat.kind === "code" && state.settings.yolo, guide: GUIDE,
+                                  memory, images, urls: state.settings, context: state.settings.localContext,
+                                  host: chat.kind === "code" ? hostFor(chat) : undefined }, emit);
       stop = proc.stop;
       await proc.done;
       if (key === "codex") await refreshUsage();
+      state.recent = [[key, chat.model] as [string, string], ...state.recent.filter(([p, m]) => p !== key || m !== chat.model)].slice(0, 6);
+      if (limit && !stopped) {
+        markSpent(key);
+        if (state.settings.handoff && (await handOver("ran out of usage"))) continue;
+        failed = true;
+        chat.messages.push({ role: "error", text: limit });
+      }
+      break;
     }
-    state.recent = [[key, chat.model] as [string, string], ...state.recent.filter(([p, m]) => p !== key || m !== chat.model)].slice(0, 6);
-  } catch (e) { emit({ kind: "error", text: String(e) }); }
+  } catch (e) { failed = true; chat.messages.push({ role: "error", text: String(e) }); }
   if (stopped) chat.messages.push({ role: "note", text: "stopped" });
   if (answer) {
     const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
-    invoke("chat_log", { id: chat.id, text: `## ${stamp} · user\n${prompt}\n\n## ${stamp} · assistant (${key})\n${answer.trim()}\n\n` });
+    invoke("chat_log", { id: chat.id, text: `## ${stamp} · user\n${prompt}\n\n## ${stamp} · assistant (${chat.provider})\n${answer.trim()}\n\n` });
   }
-  if (!chatById(chat.id)) { running.delete(chat.id); return; }
+  if (!chatById(chat.id)) { running.delete(chat.id); return false; }
   finish(chat);
+  const ok = !stopped && !failed && !!answer;
   if (!stopped) announce(chat, answer ? "Reply ready" : "Stopped with an error");
   if (first && answer && state.settings.autoName && chat.named !== "user") modelTitle(chat);
+  if (answer) learn(chat, prompt, answer);
+  return ok;
+}
+
+/** Keeps memory up to date: always when asked to in words, otherwise only if generating is on. */
+function learn(chat: Chat, prompt: string, answer: string) {
+  if (!state.settings.memory || chat.noMemory) return;
+  const asked = /^\s*(please\s+)?(remember|forget)\b/i.test(prompt);
+  if (!asked && !state.settings.memoryGenerate) return;
+  updateMemory(`User: ${prompt}\n\nAssistant: ${answer.slice(0, 2000)}`, chat).then((n) => {
+    if (!n || !chatById(chat.id)) return;
+    chat.messages.push({ role: "note", text: "Memory updated" });
+    save();
+    changed(chat);
+  }).catch(() => {});
 }

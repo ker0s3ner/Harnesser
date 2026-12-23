@@ -1,5 +1,5 @@
 // The model menu: one row per model. The thinking level is chosen in the message box.
-import { buddy } from "./buddies";
+import { logo } from "./logo";
 import { dialog } from "./menu";
 import { esc } from "./md";
 import { EFFORTS, Model, PROVIDERS } from "./providers";
@@ -49,7 +49,7 @@ export async function modelPicker(chat: Chat, anchor: Element | null, done: () =
   const row = (p: string, m: string, text: string) => {
     const current = p === chat.provider && m === chat.model, out = exhausted(p);
     const paid = needsCredits(p, m);
-    return `<div class="opt ${current ? "current" : ""} ${out ? "off" : ""} ${paid ? "paid" : ""}" data-p="${p}" data-m="${esc(m)}"${paid ? ' title="Not part of a subscription: needs paid credits or an API key"' : ""}>${buddy(p)}<span>${esc(text)}</span>` +
+    return `<div class="opt ${current ? "current" : ""} ${out ? "off" : ""} ${paid ? "paid" : ""}" data-p="${p}" data-m="${esc(m)}"${paid ? ' title="Not part of a subscription: needs paid credits or an API key"' : ""}>${logo(p)}<span>${esc(text)}</span>` +
       `${paid ? '<i class="token">Credits</i>' : ""}${current && effortsFor(p, m).length ? `<em data-level="${chat.effort}">${cap(chat.effort)}</em>` : ""}${current ? '<b class="tick">✓</b>' : ""}</div>`;
   };
   const draw = () => {

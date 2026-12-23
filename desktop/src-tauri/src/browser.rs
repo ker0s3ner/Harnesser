@@ -10,6 +10,12 @@ fn web(url: &str) -> Result<Url, String> {
     if matches!(u.scheme(), "http" | "https") { Ok(u) } else { Err("only web pages can be opened".into()) }
 }
 
+/// Keeps what the page logged as an error, so the agent can read it.
+const ERRORS: &str = r#"(()=>{const log=(window.__hxErrors=[]),add=(m)=>{if(log.length<30)log.push(String(m).slice(0,300))};
+addEventListener('error',(e)=>add(e.message||('failed to load '+(e.target.src||e.target.href))),true);
+addEventListener('unhandledrejection',(e)=>add(e.reason));
+const own=console.error;console.error=(...a)=>{add(a.join(' '));own.apply(console,a)}})()"#;
+
 fn label(id: &str) -> String { format!("browser-{id}") }
 
 /// Many desktop sites stop reflowing below about 800px and scroll sideways: shrink them to fit a narrow pane.
@@ -20,6 +26,7 @@ pub async fn browser_open(app: AppHandle, id: String, url: String, x: f64, y: f6
     let window = app.get_window("main").ok_or("no window")?;
     let (handle, pane) = (app.clone(), id.clone());
     let builder = WebviewBuilder::new(label(&id), WebviewUrl::External(web(&url)?))
+        .initialization_script(ERRORS)
         .on_navigation(|u| matches!(u.scheme(), "http" | "https" | "about"))
         .on_page_load(move |_, p| {
             let loading = matches!(p.event(), PageLoadEvent::Started);
@@ -55,4 +62,17 @@ pub async fn browser_nav(app: AppHandle, id: String, action: String, url: Option
 #[tauri::command]
 pub async fn browser_close(app: AppHandle, id: String) {
     if let Some(v) = app.get_webview(&label(&id)) { let _ = v.close(); }
+}
+
+/// Runs a script in the page and returns its value as JSON. The page still has no way to call the app.
+#[tauri::command]
+pub async fn browser_eval(app: AppHandle, id: String, js: String) -> Result<String, String> {
+    let v = app.get_webview(&label(&id)).ok_or("no page is open")?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let tx = std::sync::Mutex::new(Some(tx));
+    v.eval_with_callback(js, move |value| {
+        if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) { let _ = tx.send(value); }
+    }).map_err(|e| e.to_string())?;
+    tokio::time::timeout(std::time::Duration::from_secs(10), rx)
+        .await.map_err(|_| "the page did not answer".to_string())?.map_err(|e| e.to_string())
 }

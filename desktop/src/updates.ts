@@ -1,6 +1,7 @@
 // Updates for Harnesser itself (from GitHub releases) and for the assistant tools it runs.
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "./api";
-import { buddy } from "./buddies";
+import { logo } from "./logo";
 import { esc } from "./md";
 import { dialog } from "./menu";
 import { PROVIDERS } from "./providers";
@@ -36,7 +37,7 @@ export function showUpdates() {
     ...(app ? [{ key: "app", name: "Harnesser", from: "", to: app.version }] : [])];
   const d = dialog(`<header><h2>${title()}?</h2></header>
     <table><tr><th></th><th>Installed</th><th>New</th></tr>${rows.map((r) =>
-      `<tr data-row="${r.key}"><td>${r.key === "app" ? '<img src="/mark.png" alt="">' : buddy(r.key)}${esc(r.name)}</td><td>${esc(r.from)}</td><td>${esc(r.to)}</td></tr>`).join("")}</table>
+      `<tr data-row="${r.key}"><td>${r.key === "app" ? '<img src="/mark.png" alt="">' : logo(r.key)}${esc(r.name)}</td><td>${esc(r.from)}</td><td>${esc(r.to)}</td></tr>`).join("")}</table>
     <p class="none">${app ? "Harnesser restarts afterwards, which stops anything still running." : "Chats already running keep the old version."}</p>
     <footer><span></span><button data-close>Cancel</button><button class="primary" data-go>Update</button></footer>`, "sheet-dialog");
   d.el.querySelector("[data-close]")!.addEventListener("click", d.close);
@@ -53,10 +54,12 @@ export function showUpdates() {
       catch (err) { failed = true; cell(t.key).textContent = "Failed"; why(`${PROVIDERS[t.key]?.label ?? t.key}: ${err}`); }
     }
     badge();
-    // the app goes last because installing it restarts the window
-    if (app && !failed) {
+    // the app goes last because installing it restarts the window. A tool that would not update doesn't hold it back.
+    if (app) {
       cell("app").textContent = "Downloading…";
+      const stopListening = await listen<number>("update-progress", ({ payload }) => (cell("app").textContent = payload < 100 ? `Downloading… ${payload}%` : "Installing…"));
       try { await invoke("update_install"); } catch (err) { failed = true; cell("app").textContent = "Failed"; why(`Harnesser: ${err}`); }
+      stopListening();
     }
     go.textContent = failed ? "Some failed" : "Done";
   });
@@ -65,6 +68,10 @@ export function showUpdates() {
 /** Looks now and every few hours, quietly: being offline is not worth a message. */
 export function watchForUpdates(wanted: () => boolean) {
   const look = () => { if (wanted()) checkForUpdates().catch(() => {}); };
-  look();
-  setInterval(look, 4 * 3600_000);
+  let last = 0;
+  const soon = () => { if (Date.now() - last > 20 * 60_000) { last = Date.now(); look(); } };
+  soon();
+  // a release published while the app is open shows up when you come back to it
+  setInterval(soon, 30 * 60_000);
+  addEventListener("focus", soon);
 }

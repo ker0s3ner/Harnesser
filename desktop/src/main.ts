@@ -19,14 +19,24 @@ import { refreshUsage } from "./usage";
 import { ACTIONS, applyLook, combo, comboOf, preferences, pretty } from "./prefs";
 import { PROVIDERS } from "./providers";
 import { chatMenu, drawSidebar, setupSidebar } from "./sidebar";
-import { Chat, chatById, installed, env, load, newChat, save, state, ui, usable } from "./state";
+import { Chat, chatById, installed, env, Kind, load, newChat, save, state, ui, usable } from "./state";
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 let view: ChatView;
 const current = () => view.chat;
 
+/** The chat last open on each side of the Chat/Code switch. */
+const lastOpen: Partial<Record<Kind, string>> = {};
+const latest = (kind: Kind) => {
+  const open = state.chats.filter((c) => c.kind === kind && !c.archived);
+  return open.find((c) => c.id === lastOpen[kind]) ?? open.sort((a, b) => b.updated - a.updated)[0] ?? newChat("", undefined, kind);
+};
+
 function show(chat: Chat) {
-  if (view?.chat.id === chat.id) { view.focus(); return; }
+  state.settings.mode = chat.kind;
+  lastOpen[chat.kind] = chat.id;
+  if (chat.unread) { chat.unread = false; save(); }
+  if (view?.chat.id === chat.id) { refresh(); view.focus(); return; }
   view?.destroy();
   view = new ChatView(chat);
   $("#conversation").appendChild(view.el);
@@ -37,6 +47,9 @@ function show(chat: Chat) {
 let lastActivity = "";
 function refresh() {
   if (!view) return;
+  // the setting can also change from Settings or the welcome screen
+  if (view.chat.kind !== state.settings.mode) return show(latest(state.settings.mode));
+  $("#new-chat span").textContent = state.settings.mode === "code" ? "New session" : "New chat";
   drawSidebar();
   for (const id of ["prs", "issues", "tasks", "usage"]) $("#" + id).hidden = state.settings.hideNav.includes(id);
   $("#title span").textContent = view.chat.title;
@@ -51,7 +64,7 @@ function removeChat(chat: Chat) {
   running.get(chat.id)?.stop();
   state.chats = state.chats.filter((c) => c.id !== chat.id);
   side.panel.tabs.filter((t) => t.kind === "chat").forEach(side.close);
-  if (view.chat.id === chat.id) show(state.chats.filter((c) => !c.archived).sort((a, b) => b.updated - a.updated)[0] ?? newChat());
+  if (view.chat.id === chat.id) show(latest(chat.kind));
   save();
   refresh();
 }
@@ -114,7 +127,7 @@ function shell() {
     <aside id="activity" hidden></aside>
     <aside id="panel"></aside>
     <div id="winleft"><button class="icon" id="hide" title="Toggle sidebar">${I.sidebar}</button>
-      <div id="mode"><button data-mode="chat" title="Chat">${I.chat}</button><button data-mode="code" title="Code">${I.code}</button></div></div>
+      <div id="mode"><button data-mode="code" title="Code">${I.code}</button><button data-mode="chat" title="Chat">${I.chat}</button></div></div>
     <div id="winright"><button class="icon" id="show-activity" title="Activity panel">${I.list}</button><button class="icon" id="show-panel" title="Side panel">${I.panel}</button></div>`;
   $("#new-chat").addEventListener("click", actions.new);
   const grip = $("#side-grip");
@@ -138,7 +151,7 @@ function shell() {
   $("#title").addEventListener("click", () => menuAt($("#title"), chatMenu(current())));
   $("#mode").addEventListener("click", (e) => {
     const mode = (e.target as HTMLElement).closest<HTMLElement>("[data-mode]")?.dataset.mode as "chat" | "code" | undefined;
-    if (mode) { state.settings.mode = mode; save(); refresh(); redraw(); }
+    if (mode && mode !== state.settings.mode) { show(latest(mode)); save(); }
   });
 }
 
@@ -154,12 +167,12 @@ async function boot() {
   document.body.classList.add(env.os);
   status("Finding assistants");
   Object.assign(ui, { show, refresh, active: () => view.chat.id, modelPicker: (chat: Chat, anchor?: Element) => modelPicker(chat, anchor ?? document.querySelector(".dock .model"), () => { redraw(chat.id); refresh(); }), prefs: (tab?: string) => preferences(tab), browser: side.openBrowser,
-                      preview: side.openPreview, sources: side.openSources, file: side.openFile, terminal: side.openTerminal });
+                      preview: side.openPreview, agentBrowser: side.agentBrowser, sources: side.openSources, file: side.openFile, terminal: side.openTerminal });
   shell();
   side.setup(current, (a) => pretty(combo(a)));
   setupSidebar(() => view?.chat.id ?? "", removeChat);
   side.draw();
-  show(state.chats.filter((c) => !c.archived).sort((a, b) => b.updated - a.updated)[0] ?? newChat());
+  show(latest(state.settings.mode));
   // names and effort levels for the composer, and what is left of each plan
   Promise.all([loadCatalog(), refreshUsage()]).then(() => { redraw(view.chat.id); refresh(); });
 

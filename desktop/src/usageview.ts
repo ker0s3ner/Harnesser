@@ -1,6 +1,6 @@
 // The Usage screen: cost and tokens from the assistants' own logs, and how much of each plan is left.
 import { invoke } from "./api";
-import { buddy } from "./buddies";
+import { logo } from "./logo";
 import { I } from "./icons";
 import { esc } from "./md";
 import { dialog, menuAt } from "./menu";
@@ -88,7 +88,7 @@ export async function usagePage() {
           <div class="gauge"><u style="width:${free}%;background:${p.color}"></u>${pace === null ? "" : `<i style="left:${pace}%" title="Even pace"></i>`}${reset > 0 ? `<em>↻ ${left(reset)}</em>` : ""}</div></div>`;
       }).join("");
       const none = p.key === "claude" ? "Appears after Claude's next reply." : "This tool doesn't report its limits.";
-      return `<h3>${buddy(p.key)} ${esc(p.label)}</h3>${found || `<p class="none">${none}</p>`}`;
+      return `<h3>${logo(p.key)} ${esc(p.label)}</h3>${found || `<p class="none">${none}</p>`}`;
     }).join("") || '<p class="none">No assistants with limits.</p>'}</div>`;
   };
 
@@ -138,7 +138,7 @@ export async function usagePage() {
 
     body.innerHTML = `<div class="page">
       <div class="top"><div class="summary"><h1>${show(total)}</h1><small>${sum(providers, (p) => p.sessions)} sessions${view.tab === "cost" ? " · at API list prices" : ""}</small>
-        ${providers.map((s) => `<div class="who"><i style="background:${COLOR[s.p]}"></i>${buddy(s.p)}<span>${esc(name(s.p))} <small>${s.sessions} session${s.sessions === 1 ? "" : "s"}</small></span><b>${show(s.value)}</b>
+        ${providers.map((s) => `<div class="who"><i style="background:${COLOR[s.p]}"></i>${logo(s.p)}<span>${esc(name(s.p))} <small>${s.sessions} session${s.sessions === 1 ? "" : "s"}</small></span><b>${show(s.value)}</b>
           <small class="sub">${((s.value / (total || 1)) * 100).toFixed(1)}% · ${view.tab === "cost" ? short(sum(s.mine, tokensOf)) + " tokens" : money(sum(s.mine, cost))}</small></div>`).join("")}</div>${chart}</div>
       <h3>Totals</h3><div class="stats">${[["Processed tokens", short(all)], ["Cached input", short(sum(picked, (r) => r.read))], ["Uncached input", short(sum(picked, (r) => r.input + r.write + r.write_long))],
         ["Output", short(sum(picked, (r) => r.output))], ["Cache savings", money(saved)]].map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("")}</div>
@@ -149,7 +149,7 @@ export async function usagePage() {
         ${listed.map((g, i) => {
           const [p, model] = view.by === "model" ? g.key.split("\n") : ["", ""];
           const priced = view.by !== "model" || rate(model);
-          return `<tr><td>${i + 1}</td><td>${view.by === "model" ? `${buddy(p)} ${esc(model)}<u style="width:${(g.value / (listed[0].value || 1)) * 200}px;background:${COLOR[p]}"></u>` : esc(label(+g.key))}</td>
+          return `<tr><td>${i + 1}</td><td>${view.by === "model" ? `${logo(p)} ${esc(model)}<u style="width:${(g.value / (listed[0].value || 1)) * 200}px;background:${COLOR[p]}"></u>` : esc(label(+g.key))}</td>
             <td>${priced ? money(sum(g.mine, cost)) : "Unpriced"}</td><td>${((g.value / (total || 1)) * 100).toFixed(1)}%</td><td>${short(sum(g.mine, tokensOf))}</td></tr>`;
         }).join("")}</table>
       <p class="none">Read from the Claude Code, Codex and OpenCode logs on this computer. Cost is an estimate, not your bill.${unpriced.length ? ` No price for ${unpriced.map(esc).join(", ")}: add one under Model prices.` : ""}</p></div>`;

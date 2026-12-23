@@ -9,13 +9,20 @@ const ALLOWED: &[&str] = &["claude", "codex", "gemini", "agy", "opencode", "qwen
 enum Ctl { Input(String), Kill }
 
 #[derive(Default)]
-pub struct Procs(Mutex<HashMap<String, mpsc::UnboundedSender<Ctl>>>);
+pub struct Procs(Mutex<HashMap<String, mpsc::UnboundedSender<Ctl>>>, Mutex<std::collections::HashSet<u32>>);
+
+impl Procs {
+    /// On quit: a dev server left running by an agent goes too.
+    pub fn kill_all(&self) {
+        for pid in self.1.lock().unwrap().drain() { kill_tree(pid); }
+    }
+}
 
 #[derive(Serialize, Clone)]
 struct ProcEvent { id: String, kind: &'static str, data: String }
 
 #[derive(Serialize)]
-pub struct EnvInfo { os: &'static str, arch: &'static str, home: String, bins: Vec<String> }
+pub struct EnvInfo { os: &'static str, arch: &'static str, home: String, scratch: String, bins: Vec<String> }
 
 pub fn fix_path() {
     #[cfg(unix)]
@@ -79,6 +86,7 @@ fn launch(app: AppHandle, id: String, mut cmd: Command, stdin: Option<String>, k
     app.state::<Procs>().0.lock().unwrap().insert(id.clone(), tx);
     tauri::async_runtime::spawn(async move {
         let pid = child.id().unwrap_or(0);
+        if pid > 0 { app.state::<Procs>().1.lock().unwrap().insert(pid); }
         let mut input = child.stdin.take();
         if let (Some(text), Some(w)) = (stdin, input.as_mut()) {
             let _ = w.write_all(text.as_bytes()).await;
@@ -127,6 +135,7 @@ fn launch(app: AppHandle, id: String, mut cmd: Command, stdin: Option<String>, k
             let _ = tokio::time::timeout(Duration::from_secs(2), r).await;
         }
         app.state::<Procs>().0.lock().unwrap().remove(&id);
+        app.state::<Procs>().1.lock().unwrap().remove(&pid);
         let code = status.ok().and_then(|s| s.code()).unwrap_or(-1);
         emit(&app, &id, "exit", code.to_string());
     });
@@ -140,13 +149,19 @@ pub fn env_info() -> EnvInfo {
     if cfg!(target_os = "macos") && std::process::Command::new("xcrun").args(["-f", "simctl"]).output().is_ok_and(|o| o.status.success()) {
         bins.push("simctl".into());
     }
-    EnvInfo { os: std::env::consts::OS, arch: std::env::consts::ARCH, home: home().display().to_string(), bins }
+    // where basic chats run, so they never sit in one of the user's own folders
+    let scratch = crate::store::dir().join("chat");
+    let _ = std::fs::create_dir_all(&scratch);
+    EnvInfo { scratch: scratch.display().to_string(), os: std::env::consts::OS, arch: std::env::consts::ARCH, home: home().display().to_string(), bins }
 }
 
 #[tauri::command]
 pub async fn proc_start(app: AppHandle, id: String, bin: String, args: Vec<String>, stdin: String, cwd: String) -> Result<(), String> {
     let mut c = base(&resolve(&bin)?);
     c.args(args).current_dir(workdir(&cwd));
+    if bin == "claude" {
+        c.env("CLAUDE_CODE_ENABLE_TASKS", "0"); // one TodoWrite call carries the whole list
+    }
     if bin == "qwen" {
         // Qwen Code insists on a key even when it talks to a local Ollama, which ignores it.
         let local = std::fs::read_to_string(home().join(".qwen/settings.json")).unwrap_or_default();
@@ -233,6 +248,7 @@ pub async fn http_stream(app: AppHandle, id: String, url: String, body: String) 
                     emit(&app, &id, "out", String::from_utf8_lossy(&line[..i]).into_owned());
                 }
             }
+            if !pending.is_empty() { emit(&app, &id, "out", String::from_utf8_lossy(&pending).into_owned()); }
             Ok::<(), String>(())
         };
         let code = tokio::select! {

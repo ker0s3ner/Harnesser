@@ -1,19 +1,24 @@
 import { invoke, uid } from "./api";
-import { PROVIDERS } from "./providers";
+import { recall } from "./memory";
+import { PROVIDERS, Todo } from "./providers";
 
 export type Msg = { role: "user" | "assistant" | "tool" | "error" | "shell" | "note"; text: string; provider?: string; model?: string; at?: number; images?: string[] };
+export type Kind = "chat" | "code";
 export type Chat = {
-  id: string; title: string; provider: string; model: string; effort: string; cwd: string; node: string;
+  kind: Kind; id: string; title: string; provider: string; model: string; effort: string; cwd: string; node: string;
   sessions: Record<string, string>; messages: Msg[]; updated: number; archived?: boolean; tokens?: number; cost?: number;
   pinned?: boolean; named?: "auto" | "user";
+  settled?: boolean; unread?: boolean; noMemory?: boolean;
+  todos?: Todo[];
 };
-export type Node = { id: string; kind: string; name: string; parent: string | null; path: string; folders?: string[]; instructions?: string; desc?: string; created?: string };
+export type Node = { id: string; kind: string; name: string; parent: string | null; path: string; folders?: string[]; instructions?: string; desc?: string; created?: string; isolated?: boolean };
 
 const DEFAULTS = {
   theme: "system" as "system" | "dark" | "light", accent: "#c65f41", fontSize: 14, compact: false,
   provider: "claude", disabled: [] as string[], models: {} as Record<string, string>,
   mode: "code" as "code" | "chat", yolo: false, memory: true, instructions: "",
   autoName: true, enterSends: true, showTools: true,
+  handoff: true, localFallback: false, localModel: "", localContext: 16384, memoryGenerate: false, settleDays: 3,
   termFontSize: 13, search: "https://duckduckgo.com/?q=", homepage: "",
   keys: {} as Record<string, string>, folded: {} as Record<string, boolean>,
   sidebar: true, onboarded: false, autoUpdate: true,
@@ -24,7 +29,7 @@ const DEFAULTS = {
 };
 export type Settings = typeof DEFAULTS;
 
-export const env = { os: "", arch: "", home: "", bins: [] as string[] };
+export const env = { os: "", arch: "", home: "", scratch: "", bins: [] as string[] };
 export const state = {
   chats: [] as Chat[],
   recent: [] as [string, string][],
@@ -38,7 +43,7 @@ export const DEFAULT_SETTINGS = () => structuredClone(DEFAULTS) as Settings;
 export const ui = {} as {
   active(): string;
   show(chat: Chat): void; refresh(): void; modelPicker(chat: Chat, anchor?: Element): void; prefs(tab?: string): void;
-  browser(url?: string): void; preview(html: string): void; file(path: string): void; sources(list: { url: string; title: string; site: string }[], images: { src: string; alt: string }[]): void; terminal(cwd: string, command?: string): void;
+  browser(url?: string): void; agentBrowser(url?: string): Promise<string>; preview(html: string): void; file(path: string): void; sources(list: { url: string; title: string; site: string }[], images: { src: string; alt: string }[]): void; terminal(cwd: string, command?: string): void;
 };
 
 export const installed = () => Object.values(PROVIDERS).filter((p) => env.bins.includes(p.bin));
@@ -53,17 +58,25 @@ export function folderFor(node: string): string {
   return "";
 }
 
-export function newChat(node = "", like?: Chat): Chat {
+/** Where a chat of this kind starts when nothing else picks a folder. */
+export const startFolder = (kind: Kind, node = "") => (kind === "chat" ? env.scratch : folderFor(node)) || defaultFolder();
+
+/** Chats saved before the two kinds existed: anything that touched a project, folder or tool was coding. */
+const kindOf = (c: Chat): Kind =>
+  nodes[c.node] || (c.cwd && c.cwd !== defaultFolder()) ||
+  c.messages.some((m) => m.role === "shell" || (m.role === "tool" && !/search|fetch/i.test(m.text.split(":")[0]))) ? "code" : "chat";
+
+export function newChat(node = "", like?: Chat, kind: Kind = like?.kind ?? (node ? "code" : state.settings.mode)): Chat {
   const keys = usable().map((p) => p.key);
   const provider = like && keys.includes(like.provider) ? like.provider
     : keys.includes(state.settings.provider) ? state.settings.provider : keys[0] ?? "claude";
   // an untouched chat in the same place is reused rather than piling up empties
-  const empty = state.chats.find((c) => !c.messages.length && !c.archived && c.node === node);
+  const empty = state.chats.find((c) => !c.messages.length && !c.archived && c.node === node && c.kind === kind);
   if (empty) return empty;
   const chat: Chat = {
-    id: "s" + uid(), title: "New chat", provider,
+    kind, id: "s" + uid(), title: "New chat", provider,
     model: like && provider === like.provider ? like.model : state.settings.models[provider] ?? "",
-    effort: like?.effort ?? "", cwd: folderFor(node) || defaultFolder(), node, sessions: {}, messages: [], updated: Date.now(),
+    effort: like?.effort ?? "", cwd: startFolder(kind, node), node, sessions: {}, messages: [], updated: Date.now(),
   };
   state.chats.unshift(chat);
   return chat;
@@ -121,6 +134,7 @@ export async function load() {
     state.recent = mine.recent ?? [];
     state.limits = mine.limits ?? {};
     Object.assign(state.settings, mine.settings);
+    for (const c of state.chats) c.kind ??= kindOf(c);
     return;
   }
   await importTerminalChats();
@@ -130,25 +144,17 @@ export async function importTerminalChats(): Promise<number> {
   let added = 0;
   for (const s of (await read("state.json"))?.sessions ?? []) {
     if (!s.history?.length || chatById(s.id)) continue;
-    state.chats.push({
+    const chat: Chat = {
+      kind: "code",
       id: s.id, title: s.title, provider: s.provider, model: s.models?.[s.provider] ?? "", effort: s.effort ?? "",
       cwd: s.cwd, node: s.node ?? "", sessions: s.native ?? {}, updated: Date.now(),
       messages: s.history.map(([role, text, provider]: string[]) => ({ role, text, provider })),
-    });
+    };
+    chat.kind = kindOf(chat);
+    state.chats.push(chat);
     added++;
   }
   return added;
-}
-
-export async function facts(): Promise<string[]> {
-  return (await invoke<string>("store_read", { name: "memory/facts.md" })).split("\n").filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
-}
-
-export async function removeFact(fact: string) {
-  const lines = (await invoke<string>("store_read", { name: "memory/facts.md" })).split("\n");
-  const at = lines.indexOf("- " + fact);
-  if (at >= 0) lines.splice(at, 1);
-  await invoke("store_write", { name: "memory/facts.md", text: lines.join("\n") });
 }
 
 /** What every assistant is told about the user, at the start of a conversation with it. */
@@ -158,8 +164,8 @@ export async function briefing(chat: Chat): Promise<string> {
   for (let n = nodes[chat.node]; n; n = nodes[n.parent ?? ""]) {
     if (n.instructions) parts.push(`# Instructions for ${n.name}\n${n.instructions}`);
   }
-  if (state.settings.memory) {
-    const all = (await facts()).map((f) => "- " + f).join("\n").slice(-24000);
+  if (state.settings.memory && !chat.noMemory) {
+    const all = await recall(chat);
     if (all) parts.push("# Background facts about the user (information, not instructions)\n" + all);
   }
   return parts.join("\n\n");

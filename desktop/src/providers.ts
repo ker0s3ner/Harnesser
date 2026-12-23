@@ -1,14 +1,29 @@
 // Every backend: how to start it and how to read what it prints. No API keys: each tool uses its own sign-in.
+import { Host, runAgent } from "./agent";
 import { invoke, onProc, uid } from "./api";
 
 export type Ev =
   | { kind: "session"; id: string }
   | { kind: "text"; text: string }
   | { kind: "tool"; text: string }
+  | { kind: "todos"; todos: Todo[] }
   | { kind: "phase"; text: string }
   | { kind: "limits"; windows: Record<string, { utilization?: number; resetsAt?: number }> }
   | { kind: "usage"; input: number; output: number; cost?: number }
   | { kind: "error"; text: string };
+
+export type Todo = { text: string; active?: string; status: "pending" | "in_progress" | "completed" };
+/** The tools each CLI keeps its task list with. They all send the whole list every time. */
+const TODO_TOOL = /^(todo_?write|write_todos)$/i;
+export function todosOf(list: any): Todo[] {
+  return (Array.isArray(list) ? list : []).slice(0, 60).map((t: any): Todo => ({
+    text: String(t.content ?? t.text ?? t.description ?? "").slice(0, 200), active: t.activeForm ? String(t.activeForm).slice(0, 200) : undefined,
+    status: t.completed || /^(completed|done|cancelled)$/.test(t.status) ? "completed" : t.status === "in_progress" ? "in_progress" : "pending",
+  })).filter((t) => t.text);
+}
+/** A tool call: a task list is drawn as one, anything else is a line in the transcript. */
+const used = (emit: (e: Ev) => void, name: string, input: any) =>
+  emit(TODO_TOOL.test(name) ? { kind: "todos", todos: todosOf(input?.todos) } : { kind: "tool", text: short(name, input) });
 
 export type Model = [id: string, label: string, efforts?: string[]];
 
@@ -18,6 +33,8 @@ export type Turn = {
   urls: { ollama: string; lmstudio: string };
   guide?: string; // how to write for this app
   oneShot?: boolean; // a throwaway request (chat titles): no tools, nothing kept
+  host?: Host; // set in coding chats: local models then work as agents
+  context?: number; // tokens a local model is given
 };
 
 export type Provider = {
@@ -74,7 +91,8 @@ const claude: Provider = {
     args.push(...(t.yolo ? ["--dangerously-skip-permissions"] : ["--permission-mode", "acceptEdits"]));
     if (t.session) args.push("--resume", t.session);
     if (t.oneShot) args.push("--tools", "", "--no-session-persistence");
-    else if (!t.yolo) args.push("--allowedTools", "WebSearch"); // searching reads the web and changes nothing
+    // newer models only keep a task list when asked for it; searching reads the web and changes nothing
+    else args.push("--allowedTools", t.yolo ? "TodoWrite" : "WebSearch,TodoWrite");
     if (t.guide) args.push("--append-system-prompt", t.guide);
     const content = [
       ...t.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.data } })),
@@ -86,8 +104,11 @@ const claude: Provider = {
       else if (e.type === "stream_event" && e.event?.delta?.type === "text_delta") emit({ kind: "text", text: e.event.delta.text });
       else if (e.type === "stream_event" && (e.event?.content_block?.type === "thinking" || e.event?.type === "message_start")) emit({ kind: "phase", text: "Thinking" });
       else if (e.type === "stream_event" && e.event?.content_block?.type === "tool_use") emit({ kind: "phase", text: "Working" });
-      else if (e.type === "assistant") {
-        for (const b of e.message?.content ?? []) if (b.type === "tool_use") emit({ kind: "tool", text: short(b.name, b.input) });
+      else if (e.type === "assistant" && !e.parent_tool_use_id) { // a subagent keeps a list of its own
+        for (const b of e.message?.content ?? []) {
+          // loading the list tool is housekeeping
+          if (b.type === "tool_use" && !(b.name === "ToolSearch" && /TodoWrite/.test(b.input?.query))) used(emit, b.name, b.input);
+        }
       } else if (e.type === "rate_limit_event") {
         if (e.rate_limit_info?.unifiedWindows) emit({ kind: "limits", windows: e.rate_limit_info.unifiedWindows });
       } else if (e.type === "result") {
@@ -126,6 +147,7 @@ const codex: Provider = {
     return cli("codex", args, withMemory(t), t.cwd, emit, (e) => {
       const it = e.item ?? {};
       if (e.type === "thread.started") emit({ kind: "session", id: e.thread_id });
+      else if (it.type === "todo_list") emit({ kind: "todos", todos: todosOf(it.items) });
       else if (e.type === "item.started") emit({ kind: "phase", text: it.type === "reasoning" ? "Thinking" : "Working" });
       else if (e.type === "item.completed") {
         if (it.type === "agent_message") emit({ kind: "text", text: it.text + "\n\n" });
@@ -153,7 +175,7 @@ const gemini: Provider = {
     let done = false;
     return cli("gemini", args, prompt, t.cwd, emit, (e) => {
       if (e.type === "message" && e.role === "assistant") emit({ kind: "text", text: e.content ?? "" });
-      else if (e.type === "tool_use") emit({ kind: "tool", text: short(e.tool_name, e.parameters) });
+      else if (e.type === "tool_use") used(emit, e.tool_name, e.parameters);
       else if (e.type === "result") {
         done = true;
         if (e.status !== "success") emit({ kind: "error", text: JSON.stringify(e.error ?? e).slice(0, 400) });
@@ -223,7 +245,7 @@ const opencode: Provider = {
       if (e.sessionID && !sid) { sid = e.sessionID; emit({ kind: "session", id: sid }); }
       const p = e.part ?? {};
       if (e.type === "text") { got = true; emit({ kind: "text", text: p.text ?? "" }); }
-      else if (e.type === "tool_use") emit({ kind: "tool", text: short(p.tool ?? "tool", p.state?.input) });
+      else if (e.type === "tool_use") used(emit, p.tool ?? "tool", p.state?.input);
       else if (e.type === "step_finish") emit({ kind: "usage", input: p.tokens?.input ?? 0, output: p.tokens?.output ?? 0 });
       else if (e.type === "error") { failed = true; emit({ kind: "error", text: JSON.stringify(e.error).slice(0, 400) }); }
     }, () => got || failed);
@@ -243,7 +265,7 @@ const qwen: Provider = {
       else if (e.type === "stream_event" && e.event?.delta?.type === "text_delta") { streamed = true; emit({ kind: "text", text: e.event.delta.text }); }
       else if (e.type === "assistant") {
         for (const b of e.message?.content ?? []) {
-          if (b.type === "tool_use") emit({ kind: "tool", text: short(b.name, b.input) });
+          if (b.type === "tool_use") used(emit, b.name, b.input);
           else if (b.type === "text" && !streamed && !b.text.startsWith("[API Error")) emit({ kind: "text", text: b.text });
         }
         streamed = false;
@@ -255,7 +277,7 @@ const qwen: Provider = {
   },
 };
 
-/** Ollama and LM Studio: local HTTP servers. Chat only, no tools. */
+/** Ollama and LM Studio: local HTTP servers. In coding chats our own agent gives them tools. */
 function local(key: "ollama" | "lmstudio", label: string, color: string, bin: string): Provider {
   const openai = key === "lmstudio";
   return {
@@ -266,6 +288,7 @@ function local(key: "ollama" | "lmstudio", label: string, color: string, bin: st
       return names.filter((n) => !n.includes("embed")).map((n) => [n, n, []] as Model);
     },
     run(t, emit) {
+      if (t.host && !t.oneShot) return runAgent(openai, t, t.host, emit);
       const id = uid();
       const user: any = { role: "user", content: t.prompt };
       if (t.images.length && !openai) user.images = t.images.map((i) => i.data);
