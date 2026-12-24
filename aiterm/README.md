@@ -1,13 +1,14 @@
-# aiterm
+# Harnesser in the terminal
 
 Three-pane terminal workspace: chats (left) · conversation (centre) · context (right).
 Talks to your installed `claude` and `codex` CLIs using their existing logins (no API keys).
 
-    ./term [dir]            # launch
+    ./harnesser [dir]       # launch (./term works too)
     uv venv --python 3.14 .venv-term && uv pip install --python .venv-term/bin/python \
         textual rich pillow pylatexenc matplotlib textual-image pyte
 
-Corner logo: uses ~/.config/aiterm/logo.png, else ~/.config/fastfetch/ghidra-logo.png (static). Or logo.txt with ANSI art. State lives in ~/.config/aiterm/state.json.
+Corner logo: the Ĥ; replace it with `~/.config/aiterm/logo.png` or `logo.txt` (ANSI art). State lives in `~/.config/aiterm/state.json`.
+`/import` brings chats over, `/pull` downloads a local model, and messages sent while a reply runs are queued.
 Inside the app: `/help`.
 
 ## Workspace tree

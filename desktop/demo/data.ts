@@ -16,7 +16,7 @@ export const workspace = {
 const chat = (id: string, title: string, provider: string, model: string, node: string, age: number, messages: any[], more: object = {}) =>
   ({ kind: "code", id, title, provider, model, effort: "", cwd: node === "trail" ? APP : node ? SITE : HOME, node, sessions: {}, messages, updated: now - age, ...more });
 const ask = (text: string) => ({ role: "user", text });
-const tool = (text: string) => ({ role: "tool", text });
+const tool = (text: string, more: object = {}) => ({ role: "tool", text, ...more });
 const say = (text: string, provider = "claude", model = "claude-sonnet-5-6") => ({ role: "assistant", text, provider, model, at: now - 20 * minute });
 
 export const desktop = {
@@ -24,7 +24,7 @@ export const desktop = {
     chat("c1", "Order form loses the pickup time", "claude", "claude-sonnet-5-6", "bakery", 12 * minute, [
       { role: "user", text: "The order form forgets the pickup time when you go back a step. Can you fix it?", took: 48_000, changes: [{ path: "src/order/form.ts", status: "M", add: 1, del: 1,
         patch: "@@ -1,3 +1,3 @@\n export function form(saved: Saved) {\n-  const order = { items: saved.items };\n+  const order = { items: saved.items, pickup: saved.pickup ?? nextOpening() };\n   return order;" }] },
-      tool("Read: src/order/form.ts"), tool("Edit: src/order/form.ts"), tool("Bash: npm test"),
+      tool("Read: src/order/form.ts"), tool("Edit: src/order/form.ts"), tool("Bash: npm test", { detail: "npm test", output: "Tests  14 passed (14)" }),
       say("Fixed. The time was kept on the step's own element, which is thrown away when you leave it. It now lives with the rest of the order:\n\n```ts\nconst order = { items, pickup: saved.pickup ?? nextOpening() };\n```\n\nAll 14 tests pass."),
     ], { todos: [{ text: "Find where the time is kept", status: "completed" }, { text: "Keep it with the order", status: "completed" }, { text: "Run the tests", status: "completed" }] }),
     chat("c2", "Chart of last month's orders", "claude", "claude-opus-5-6", "bakery", 3 * hour, [

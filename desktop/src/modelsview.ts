@@ -10,12 +10,12 @@ const POPULAR = [["gemma4:e4b", "Google, all-round"], ["qwen3:8b", "Good at code
 const NAME = /^[\w./:-]{1,200}$/;
 
 // downloads carry on if you leave the page
-const pulling = new Map<string, { done: number; note: string; id: string }>();
+const pulling = new Map<string, { done: number; total: number; note: string; id: string; failed?: boolean }>();
 let changed = () => {};
 
 function pull(name: string) {
-  if (pulling.has(name) || !NAME.test(name)) return;
-  const job = { done: 0, note: "Starting…", id: uid() };
+  if ((pulling.has(name) && !pulling.get(name)!.failed) || !NAME.test(name)) return;
+  const job = { done: 0, total: 0, note: "Starting…", id: uid(), failed: false };
   pulling.set(name, job);
   let failed = "";
   onProc(job.id, (e) => {
@@ -23,31 +23,39 @@ function pull(name: string) {
       try {
         const j = JSON.parse(e.data);
         if (j.error) failed = j.error;
-        if (j.total) job.done = (j.completed ?? 0) / j.total;
+        if (j.total) { job.total = j.total; job.done = (j.completed ?? 0) / j.total; }
         job.note = j.status ?? job.note;
       } catch { /* a partial line */ }
     } else if (e.kind === "err") failed = e.data;
-    else if (failed) job.note = "Failed: " + failed;
+    else if (failed) { job.failed = true; job.note = "Failed: " + failed; }
     else pulling.delete(name);
     changed();
   });
   invoke("http_stream", { id: job.id, url: state.settings.ollama + "/api/pull", body: JSON.stringify({ model: name, stream: true }) })
-    .catch((e) => { job.note = "Failed: " + e; changed(); });
+    .catch((e) => { job.failed = true; job.note = "Failed: " + e; changed(); });
   changed();
 }
 
+/** "pulling 8a5a3f…" says nothing to anyone: show how far along it is instead. */
+const progress = (j: { done: number; total: number; note: string }) =>
+  j.total && /^pulling /.test(j.note) ? `${gb(j.done * j.total)} of ${gb(j.total)} · ${Math.round(j.done * 100)}%` : j.note;
+
 export async function models(box: HTMLElement, install: () => void, start: () => void) {
-  box.innerHTML = `<p class="none">Models run on this computer through Ollama.</p><div class="mine"></div>
-    <h3>Get a model</h3><div class="getbar"><input data-name placeholder="Name from ollama.com, like qwen3:8b" spellcheck="false"><button class="primary" data-get>Download</button></div>
-    <div class="popular">${POPULAR.map(([n, why]) => `<button data-pull="${n}" title="${why}">${n}</button>`).join("")}</div>
-    <h3>Search Hugging Face</h3><div class="getbar"><input data-q placeholder="Search for a model, like mistral or coder" spellcheck="false"><button data-search>Search</button></div>
-    <div class="found"></div>`;
+  box.innerHTML = `<p class="none">Models run on this computer through Ollama. Nothing you type to them leaves it.</p>
+    <h3>On this computer</h3><div class="mlist" data-mine></div>
+    <h3>Get a model</h3>
+    <div class="getbar"><input data-q placeholder="Search Hugging Face, or type a name like qwen3:8b" spellcheck="false"><button class="primary" data-go>Search</button></div>
+    <div class="found"></div>
+    <div class="mcards" data-popular></div>`;
   const q = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
   let local: Local[] | null = null;
   const draw = () => {
-    const jobs = [...pulling].map(([name, j]) => `<div class="model"><span><b>${esc(name)}</b><small>${esc(j.note)}${j.done ? ` · ${Math.round(j.done * 100)}%` : ""}</small><u><i style="width:${j.done * 100}%"></i></u></span><button data-cancel="${esc(name)}">Cancel</button></div>`).join("");
-    q(".mine").innerHTML = jobs + (local === null ? `<p class="none">Ollama isn't answering. <button data-start>Start it</button> <button data-install>Install it</button></p>`
-      : local.map((m) => `<div class="model"><span><b>${esc(m.name)}</b><small>${gb(m.size)}</small></span><button data-remove="${esc(m.name)}">Delete</button></div>`).join("") || '<p class="none">No models yet.</p>');
+    const jobs = [...pulling].map(([name, j]) => `<div class="mrow"><span><b>${esc(name)}</b><small>${esc(progress(j))}</small>${j.failed ? "" : `<u><s style="width:${j.done * 100}%"></s></u>`}</span>${j.failed ? `<button data-pull="${esc(name)}">Retry</button>` : ""}<button data-cancel="${esc(name)}">${j.failed ? "Dismiss" : "Cancel"}</button></div>`).join("");
+    q("[data-mine]").innerHTML = jobs + (local === null ? `<div class="mrow"><span><b>Ollama isn't answering</b><small>Start it, or install it first.</small></span><button data-start>Start</button><button data-install>Install</button></div>`
+      : local.map((m) => `<div class="mrow"><span><b>${esc(m.name)}</b><small>${gb(m.size)}</small></span><button data-remove="${esc(m.name)}">Delete</button></div>`).join("")
+        || (jobs ? "" : '<div class="mrow"><span><small>No models yet. Pick one below.</small></span></div>'));
+    q("[data-popular]").innerHTML = POPULAR.map(([n, why]) => `<div class="mcard"><b>${n}</b><small>${why}</small>${local?.some((m) => m.name === n)
+      ? "<em>Installed</em>" : pulling.has(n) && !pulling.get(n)!.failed ? "<em>Downloading…</em>" : `<button data-pull="${n}">Download</button>`}</div>`).join("");
   };
   const read = async () => {
     const raw = await invoke<string>("http_get", { url: state.settings.ollama + "/api/tags" }).catch(() => "");
@@ -59,7 +67,9 @@ export async function models(box: HTMLElement, install: () => void, start: () =>
 
   const search = async () => {
     const found = q(".found"), text = q<HTMLInputElement>("[data-q]").value.trim();
-    if (!text) return;
+    if (!text) return void (found.innerHTML = "");
+    // a full name is a download, anything else is a search
+    if (/^[\w./-]+:[\w.-]+$/.test(text)) return pull(text);
     found.innerHTML = '<p class="none">Searching…</p>';
     try {
       const list = await invoke<{ id: string; downloads: number }[]>("hf_search", { query: text });
@@ -86,8 +96,7 @@ export async function models(box: HTMLElement, install: () => void, start: () =>
     const b = (e.target as HTMLElement).closest<HTMLElement>("button");
     if (!b) return;
     if (b.dataset.pull) pull(b.dataset.pull);
-    if ("get" in b.dataset) pull(q<HTMLInputElement>("[data-name]").value.trim());
-    if ("search" in b.dataset) void search();
+    if ("go" in b.dataset) void search();
     if ("install" in b.dataset) install();
     if ("start" in b.dataset) { start(); setTimeout(read, 2500); }
     if (b.dataset.cancel) {
@@ -103,6 +112,6 @@ export async function models(box: HTMLElement, install: () => void, start: () =>
     }
   });
   q("[data-q]").addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") void search(); });
-  q("[data-name]").addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") pull(q<HTMLInputElement>("[data-name]").value.trim()); });
+  q("[data-q]").addEventListener("input", () => { q("[data-go]").textContent = /^[\w./-]+:[\w.-]+$/.test(q<HTMLInputElement>("[data-q]").value.trim()) ? "Download" : "Search"; });
   await read();
 }

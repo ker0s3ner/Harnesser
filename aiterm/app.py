@@ -1,4 +1,4 @@
-"""aiterm: three-pane terminal workspace (chats | conversation | context)."""
+"""Harnesser in the terminal: three-pane terminal workspace (chats | conversation | context)."""
 from __future__ import annotations
 
 import asyncio
@@ -9,11 +9,13 @@ import math
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import termios
 import time
 import uuid
+import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -36,7 +38,7 @@ try:  # must be imported before the app starts so it can probe the terminal
 except Exception:  # pragma: no cover
     TImage = None
 
-from . import limits, media, providers as prov_mod, vim as vimmod
+from . import __version__, changes, importer, limits, media, providers as prov_mod, vim as vimmod
 from .i18n import LANG_NAMES, t as tr
 from .dialogs import ConfirmDialog, ContextMenu, DragGhost, NameDialog, ProjectDialog
 from .memory import Memory
@@ -101,6 +103,8 @@ COMMAND_HELP = {
     "/tracker": ("", "open the project & ticket tracker"),
     "/settings": ("", "appearance, prompts, behaviour"),
     "/p": ("<name>", "insert a saved prompt"),
+    "/import": ("[file|numbers]", "bring over chats from ChatGPT, Claude, Gemini, Claude Code, Codex"),
+    "/pull": ("[model]", "download a local model with Ollama"),
     "/help": ("", "show help"),
     "/quit": ("", "quit"),
 }
@@ -127,9 +131,12 @@ questions by typing in the box); `!!cmd` hands the terminal to a full-screen pro
 | `/history` · `/restore [name\\|#]` | what you created / deleted · bring a deleted item back |
 | `/remember t` · `/note t` · `/memory` · `/scan` | save a fact · save a project note · memory status · find projects in ~/Dev |
 | `/cd dir` | working directory |
+| `/import` · `/import export.zip` · `/import 1,3-5` | list Claude Code and Codex chats, or an export file · bring those over |
+| `/pull model` | download a local model with Ollama |
 | `/show path` | render image, video, `.md` or `.tex` |
 | `/play path` | play a video · `/math \\frac{a}{b}` renders LaTeX |
 
+While a reply is running, what you send is queued; `esc` stops and puts the queue back in the box.
 Images: `ctrl+v` pastes a clipboard image (or paste/drop an image file path) → thumbnail above the input; click it or backspace on an empty box to remove
 Input: `enter` sends · `shift+enter` (or `ctrl+j`) new line · long lines wrap · `effort xhigh` flashes purple, `max` goes rainbow
 Keys: see `/keys` — all of them can be changed in Settings ▸ Keybinds
@@ -196,27 +203,29 @@ def save_state(app: "AitermApp") -> None:
 
 
 # --------------------------------------------------------------- widgets -----------
-HYDRA = [
-    ("   ▄█▄     ▄█▄     ▄█▄   ", "#7ee787"),
-    ("  ▐◉█▀▄   ▐◉█▀▄   ▐◉█▀▄  ", "#56d4b4"),
-    ("   ▀█▄█▄▄▄▄█▄█▄▄▄▄█▄█▀   ", "#3fb7c9"),
-    ("      ▀▀▀█████████▀▀     ", "#3a93d0"),
-    ("       ▄▄▄███████▄▄▄     ", "#4f74d6"),
-    ("      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀     ", "#5f5fd0"),
+# the Hamiltonian operator, slanted as on the desktop app's icon
+HAMILTONIAN = [
+    ("          ▄███▄       ", "#e98a63"),
+    ("         ▀▀   ▀▀      ", "#e3835d"),
+    ("                      ", ""),
+    ("    ▀███████▀ ▀███████", "#d97450"),
+    ("      ▄██▀      ▄██▀  ", "#d06c49"),
+    ("      ███       ███   ", "#c65f41"),
+    ("     █████████████    ", "#bc583c"),
+    ("    ▄██▀      ▄██     ", "#b25036"),
+    ("    ██▀      ▄██▀     ", "#a84931"),
+    ("████████  ████████    ", "#9e422c"),
 ]
 
 
 class Logo(Static):
-    """Static corner mascot. Override with ~/.config/aiterm/logo.png (or logo.txt)."""
+    """The corner Ĥ. Override with ~/.config/aiterm/logo.png (or logo.txt)."""
 
     def on_mount(self) -> None:
         self.update(self._build())
 
     def _build(self):
-        png = CONFIG_DIR / "logo.png"
-        if not png.exists():  # fall back to the Ghidra used by the fastfetch spinner
-            png = Path.home() / ".config" / "fastfetch" / "ghidra-logo.png"
-        txt = CONFIG_DIR / "logo.txt"
+        png, txt = CONFIG_DIR / "logo.png", CONFIG_DIR / "logo.txt"
         try:
             if png.exists():
                 return media.halfblock(PILImage.open(png), width=22)
@@ -225,11 +234,10 @@ class Logo(Static):
         except Exception:
             pass
         t = Text(justify="center")
-        for line, color in HYDRA:
+        for line, color in HAMILTONIAN:
             t.append(line + "\n", style=color)
-        t.append("g h i d r a", style="bold #8a8a8a")
+        t.append("h a r n e s s e r", style="bold #8a8a8a")
         return t
-
 
 
 def fit_cells(px_w: int, px_h: int, max_cols: int, max_rows: int, upscale: bool = False) -> tuple[int, int]:
@@ -694,6 +702,8 @@ class SessionView(Vertical):
     def __init__(self, session: Session):
         super().__init__(id="v-" + session.id)
         self.session = session
+        self.found: list = []  # chats listed by /import
+        self.queued: list = []  # (line, images) sent while a reply was running
         self.busy = False
         self.t0 = 0.0
         self._tick = 0
@@ -973,10 +983,18 @@ class SessionView(Vertical):
         if not line:
             line = "Describe this image." if len(self.attached) == 1 else "Describe these images."
         self.prompt.remember(line)
+        command = line.startswith("/") and not line.startswith("//")
         if self.busy:
-            await self.note("Still working — press esc to interrupt first.", "warn")
+            if command or line.startswith("!!"):
+                await self.note("Still working — press esc to interrupt first.", "warn")
+                self.prompt.value = line
+                return
+            images, self.attached = self.attached, []
+            await self.refresh_attachments()
+            self.queued.append((line, images))
+            await self.note(f"queued ({len(self.queued)}): {line[:70]}")
             return
-        if line.startswith("/") and not line.startswith("//"):
+        if command:
             await self.command(line)
         elif line.startswith("!!"):
             await self.run_foreground(line[2:].strip())
@@ -990,7 +1008,21 @@ class SessionView(Vertical):
 
     def interrupt(self) -> None:
         if self._worker and self.busy:
+            if self.queued:  # nothing queued runs after a stop: it goes back to the box to be looked at
+                self.prompt.value = "\n".join(line for line, _ in self.queued)
+                self.attached += [p for _, images in self.queued for p in images]
+                self.queued = []
+                self.run_worker(self.refresh_attachments(), exclusive=False)
             self._worker.cancel()
+
+    async def run_queued(self) -> None:
+        if self.busy or not self.queued:
+            return
+        line, images = self.queued.pop(0)
+        if line.startswith("!") and not line.startswith("//"):
+            self._worker = self.run_worker(self.shell(line[1:].strip()), exclusive=True)
+        else:
+            self._worker = self.run_worker(self.chat_turn(line, images), exclusive=True)
 
     # -- slash commands -------------------------------------------------------------
     async def command(self, line: str) -> None:
@@ -999,6 +1031,19 @@ class SessionView(Vertical):
         arg = arg.strip()
         if cmd == "/help":
             await self.add(Markdown(HELP))
+        elif cmd == "/import":
+            await self.import_chats(arg)
+        elif cmd == "/pull":
+            if not arg:
+                have = await asyncio.to_thread(PROVIDERS["ollama"].installed_models)
+                await self.note("on this computer: " + (", ".join(have) or "nothing yet") +
+                                "\n/pull <name>, for example gemma4:e4b · qwen3:8b · deepseek-r1:8b · llama3.2:3b")
+            elif not re.fullmatch(r"[\w./:-]{1,200}", arg) or arg.startswith("-"):
+                await self.note(f"“{arg}” is not a model name", "err")
+            elif not shutil.which("ollama"):
+                await self.note("Ollama isn't installed — get it from https://ollama.com/download", "err")
+            else:
+                self._worker = self.run_worker(self.shell(f"ollama pull {shlex.quote(arg)}"), exclusive=True)
         elif cmd == "/quit":
             app.exit()
         elif cmd in ("/split", "/vsplit"):
@@ -1317,6 +1362,54 @@ class SessionView(Vertical):
         except ValueError as e:
             await self.note(str(e), "err")
 
+    async def import_chats(self, arg: str) -> None:
+        app = self.app
+        picked = re.fullmatch(r"(all|[\d ,-]+)", arg)
+        if not picked:
+            try:
+                await self.note("reading…")
+                if arg:
+                    found = await asyncio.to_thread(importer.from_file, Path(os.path.expanduser(arg.strip("'\""))))
+                else:
+                    found = await asyncio.to_thread(importer.from_logs)
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+                await self.note(f"couldn't read that: {e}", "err")
+                return
+            have = {v.session.id for v in app.views.values()} | {n for v in app.views.values() for n in v.session.native.values()}
+            self.found = sorted((c for c in found if c["id"] not in have and c["session"] not in have),
+                                key=lambda c: c["updated"], reverse=True)
+            if not self.found:
+                await self.note("nothing new to import")
+                return
+            rows = [f"{i:>3}  {c['title'][:32]:<32}  {c['source']} · {time.strftime('%d %b %y', time.localtime(c['updated']))}"
+                    for i, c in enumerate(self.found[:30], 1)]
+            more = f"\n     … and {len(self.found) - 30} older" if len(self.found) > 30 else ""
+            await self.note("\n".join(rows) + more + "\n/import 1,3-5 brings those over · /import all")
+            return
+        numbers: set = set()
+        for part in re.findall(r"\d+\s*-\s*\d+|\d+", arg):
+            a, _, b = part.partition("-")
+            numbers.update(range(int(a), min(int(b or a), len(self.found)) + 1))
+        if arg == "all":
+            numbers = set(range(1, len(self.found) + 1))
+        chosen = [self.found[n - 1] for n in sorted(numbers) if 0 < n <= len(self.found)]
+        if not chosen:
+            await self.note("list them first with /import, then give the numbers", "warn")
+            return
+        # every open chat is a live tab here, so a whole archive at once would crawl
+        for c in chosen[:30]:
+            if c["id"] in app.views:
+                continue
+            own = {"ChatGPT": "codex", "Codex": "codex", "Gemini": "gemini"}.get(c["source"], "claude")
+            prov = own if own in app.usable() else self.session.provider
+            await app._mount_session(Session(
+                id=c["id"], title=c["title"], provider=prov, cwd=c["cwd"] if os.path.isdir(c["cwd"]) else self.session.cwd,
+                native={own: c["session"]} if c["session"] else {}, history=[[r, t, own] for r, t in c["turns"][-60:]]))
+        save_state(app)
+        left = len(chosen) - 30
+        await self.note(f"imported {min(len(chosen), 30)} — they're in the sidebar" +
+                        (f". {left} more were left out: run /import again for them" if left > 0 else ""))
+
     async def change_dir(self, arg: str) -> None:
         p = Path(os.path.expanduser(arg))
         if not p.is_absolute():
@@ -1471,7 +1564,9 @@ class SessionView(Vertical):
         tag = f"   🖼 ×{len(images)}" if images else ""
         await self.add(Static(Text("› " + shown + tag), classes="user-msg"))
         reply = ""
+        before = None
         try:
+            before = await asyncio.to_thread(changes.snapshot, s.cwd)
             order = app.provider_order(s)
             if not order:
                 await self.note(f"{PROVIDERS[s.provider].label} isn't available — pick another with /model", "err")
@@ -1505,6 +1600,8 @@ class SessionView(Vertical):
             raise
         finally:
             await self.close_block()
+            if changed := await asyncio.to_thread(changes.since, before):
+                await self.note(changed)
             if reply.strip():
                 s.history.append(["user", prompt + note_imgs, s.last_provider])
                 s.history.append(["assistant", reply, s.last_provider])
@@ -1515,6 +1612,7 @@ class SessionView(Vertical):
                     pass
             took = time.time() - self.t0
             self.busy = False
+            self.call_after_refresh(self.run_queued)
             self.refresh_status()
             self.update_limits()
             app.refresh_context()
@@ -1688,6 +1786,7 @@ class SessionView(Vertical):
                     pass
             os.close(fd)
             self.busy = False
+            self.call_after_refresh(self.run_queued)
             self.refresh_status()
             self.app.refresh_context()
             self.log_.scroll_end(animate=False)
@@ -1842,7 +1941,7 @@ class NavTree(Tree):
 class AitermApp(App):
     CSS_PATH = "app.tcss"
     ENABLE_COMMAND_PALETTE = False
-    TITLE = "aiterm"
+    TITLE = "Harnesser"
     BINDINGS = [Binding("escape", "interrupt", "Interrupt", priority=True)]
     ACTIONS = {"new": "new", "next": "cycle(1)", "prev": "cycle(-1)", "sidebar": "toggle_sidebar",
                "context": "toggle_context", "effort": "effort", "model": "model_menu",
@@ -2119,7 +2218,7 @@ class AitermApp(App):
             "labels": {k: p.label for k, p in PROVIDERS.items()},
             "memory": f"{st['facts']} facts · {st['projects']} projects · {st['chats']} chats remembered\n{self.memory.root}",
             "open_memory": lambda: subprocess.Popen(["open", str(self.memory.root)]),
-            "about": "aiterm — one workspace for every assistant on this computer\n\n"
+            "about": f"Harnesser {__version__} — one workspace for every assistant on this computer\n\n"
                      f"config      {CONFIG_DIR}\nsettings    {CONFIG_DIR / 'settings.json'}\n"
                      f"memory      {self.memory.root}\n\nproviders   " +
                      ", ".join(f"{p.label} ({'installed' if p.available() else 'missing'})" for p in PROVIDERS.values()),
@@ -3019,7 +3118,8 @@ class AitermApp(App):
 
 def main() -> None:
     import argparse
-    ap = argparse.ArgumentParser(prog="aiterm")
+    ap = argparse.ArgumentParser(prog="harnesser")
+    ap.add_argument("-V", "--version", action="version", version=f"Harnesser {__version__}")
     ap.add_argument("dir", nargs="?", default=os.getcwd(), help="starting directory")
     args = ap.parse_args()
     AitermApp(start_dir=str(Path(args.dir).expanduser().resolve())).run()

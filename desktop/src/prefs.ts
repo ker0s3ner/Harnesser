@@ -1,4 +1,5 @@
 // Preferences: tabs down the left, everything applies as you change it.
+import { bindImportChats, IMPORT_CHATS } from "./importview";
 import { showWhatsNew } from "./whatsnew";
 import { invoke } from "./api";
 import { redraw } from "./chat";
@@ -22,7 +23,7 @@ export const ACTIONS: Record<string, [string, string]> = {
   new: ["New chat", "mod+n"], sidebar: ["Toggle sidebar", "mod+b"], panel: ["Toggle side panel", "mod+\\"],
   activity: ["Activity panel", "mod+shift+a"], changes: ["Changes", "mod+shift+d"], browser: ["Browser", "mod+shift+b"],
   files: ["Files", "mod+shift+f"], terminal: ["Terminal", "mod+j"], sidechat: ["Side chat", "mod+;"],
-  model: ["Choose model", "mod+k"], prefs: ["Settings", "mod+,"],
+  model: ["Choose model", "mod+k"], find: ["Find in chat", "mod+f"], prefs: ["Settings", "mod+,"],
 };
 export const combo = (action: string) => state.settings.keys[action] || ACTIONS[action]?.[1] || "";
 export const pretty = (c: string) => env.os === "macos"
@@ -111,7 +112,7 @@ export function preferences(tab = "general") {
   const words: Record<string, string> = { general: "start folder assistant notifications sidebar confirmations delete order", appearance: "theme accent font size wrap compact background wallpaper",
     chat: "name enter send tool calls", shortcuts: "keyboard shortcuts keys", providers: "claude codex gemini opencode ollama sign in model update", memory: "facts topics import remember forget",
     rules: "instructions", permissions: "bypass sandbox yolo", terminal: "text size", browser: "search engine home page", projects: "folders", source: "github gitlab token issues pull requests",
-    data: "export import delete chats", models: "ollama hugging face download gguf local", voice: "dictation microphone speech whisper language", about: "version updates", archive: "archived chats restore" };
+    data: "export import delete chats chatgpt claude gemini codex", models: "ollama hugging face download gguf local", voice: "dictation microphone speech whisper language", about: "version updates", archive: "archived chats restore" };
   d.el.querySelector<HTMLInputElement>("nav input")!.addEventListener("input", (e) => {
     const q = (e.target as HTMLInputElement).value.trim().toLowerCase();
     d.el.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) => { b.hidden = !!q && !`${b.textContent} ${words[b.dataset.tab!]}`.toLowerCase().includes(q); });
@@ -196,7 +197,10 @@ export function preferences(tab = "general") {
         `<div class="row"><select id="node">${all.map((n) => `<option value="${n.id}">${esc(n.name)}</option>`).join("")}</select><button id="addrule">Add rules…</button></div>`;
     }
     if (name === "permissions") html +=
-      field("Bypass permissions", "Assistants run commands and edit files without asking, and without a sandbox. Off: they may edit files in the chat's folder.", toggle("yolo"));
+      field("Bypass permissions", "Assistants run commands and edit files without asking, and without a sandbox. Off: they may edit files in the chat's folder.", toggle("yolo")) +
+      (Object.entries(state.settings.approvals).some(([, r]) => r.length) ? "<h3>Always allowed</h3>" + Object.entries(state.settings.approvals).flatMap(([folder, rules]) =>
+        rules.map((r, i) => field(`<code>${esc(r.replace(/^local:\w+:/, ""))}</code>`, esc(shortPath(folder)), `<button data-revoke="${i}" data-folder="${esc(folder)}">Remove</button>`))).join("")
+        : '<p class="none">Nothing is always allowed yet. You can choose that when an assistant asks.</p>');
     if (name === "terminal") html += field("Text size", "Applies to new terminals.", select("termFontSize", [["11", "11"], ["12", "12"], ["13", "13"], ["14", "14"], ["16", "16"]]));
     if (name === "browser") html +=
       field("Search with", "", select("search", [["https://duckduckgo.com/?q=", "DuckDuckGo"], ["https://www.google.com/search?q=", "Google"], ["https://www.bing.com/search?q=", "Bing"], ["https://search.brave.com/search?q=", "Brave"]])) +
@@ -235,7 +239,7 @@ export function preferences(tab = "general") {
     if (name === "data") html +=
       field("Chats", `${state.chats.filter((c) => c.messages.length).length} saved. Shared folder: ~/.config/aiterm`, `<button id="export">Copy all as JSON</button>`) +
       field("Terminal version", "Bring over chats made in the terminal app.", `<button id="reimport">Import chats</button>`) +
-      field("Delete all chats", "Memory and files on disk are kept.", `<button class="warn" id="wipe">Delete…</button>`);
+      field("Delete all chats", "Memory and files on disk are kept.", `<button class="warn" id="wipe">Delete…</button>`) + IMPORT_CHATS;
     if (name === "about") html += field("Harnesser", `Version ${esc(await invoke<string>("app_version").catch(() => ""))}`, `<button id="whatsnew">What's new</button><button id="check">Check for updates</button>`) +
       field("Check automatically", "Looks on GitHub for a newer release.", toggle("autoUpdate")) + field("This computer", `${env.os} ${env.arch}`, "") +
       field("Found", installed().map((p) => p.label).join(", ") || "No assistants", "") + field("Home", shortPath(env.home), "");
@@ -318,6 +322,7 @@ export function preferences(tab = "general") {
       catch (e) { card.querySelector("small")!.textContent = String(e); }
     });
     on("[data-forget-source]", "click", async (el) => { await invoke("tracker_forget", { kind: el.closest("[data-source]").dataset.source }).catch(() => {}); show(name); });
+    on("[data-revoke]", "click", (el) => { s.approvals[el.dataset.folder].splice(+el.dataset.revoke, 1); changed(); show(name); });
     on("[data-restore]", "click", (el) => { const c = state.chats.find((c) => c.id === el.dataset.restore); if (c) c.archived = false; changed(); show(name); });
     on("[data-destroy]", "click", async (el) => {
       if (!(await confirmBox("Delete this chat?", "This can't be undone."))) return;
@@ -351,6 +356,7 @@ export function preferences(tab = "general") {
       d.close();
       dispatchEvent(new Event("wipe"));
     });
+    if (name === "data") bindImportChats(page);
     if (name === "memory") void memoryView(page.querySelector("#memory")!, IMPORT, bindImport);
   };
 

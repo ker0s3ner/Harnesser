@@ -4,9 +4,12 @@ import { Terminal } from "@xterm/xterm";
 import { invoke, offPty, onNav, onPty, uid } from "./api";
 import { servers } from "./agent";
 import { ChatView, git, running } from "./chat";
+import { load } from "./widget";
 import { I } from "./icons";
-import { badge, Source } from "./sources";
-import { diffRows } from "./diff";
+import { badge, Source, titles } from "./sources";
+import { diffRows, FileChange, parsePatch } from "./diff";
+import { icon } from "./chips";
+import { Ide, ide } from "./ide";
 import { esc, render } from "./md";
 import { confirmBox, contexts, Item, menuAt } from "./menu";
 import { Chat, env, newChat, shortPath, state, ui } from "./state";
@@ -18,7 +21,7 @@ export const KINDS: { kind: Kind; label: string; icon: string; key?: string }[] 
   { kind: "sim", label: "iOS Simulator", icon: I.phone },
   { kind: "changes", label: "Changes", icon: I.changes, key: "changes" },
   { kind: "browser", label: "Browser", icon: I.globe, key: "browser" },
-  { kind: "files", label: "Files", icon: I.folder, key: "files" },
+  { kind: "files", label: "Code", icon: I.folder, key: "files" },
   { kind: "terminal", label: "Terminal", icon: I.terminal, key: "terminal" },
   { kind: "chat", label: "Side chat", icon: I.side, key: "sidechat" },
   { kind: "tasks", label: "Background tasks", icon: I.tasks },
@@ -71,6 +74,7 @@ export function sync() { for (const t of panel.tabs) t.sync?.(); }
 function select(tab: Tab) { panel.active = tab; draw(); tab.focus?.(); }
 
 async function askClose(tab: Tab) {
+  if (ides.get(tab)?.dirty() && !(await confirmBox("Close the editor?", "Some files have changes that are not saved.", "Discard them"))) return;
   if (tab.kind !== "terminal" || !state.settings.confirmTerminal || (await confirmBox("Close this terminal?", "Anything still running in it is stopped.", "Close"))) close(tab);
 }
 
@@ -110,17 +114,17 @@ function add(kind: Kind, title: string): Tab {
   return tab;
 }
 
-/** Terminals and side chats can have several tabs; the others are one of a kind. */
+/** Terminals, pages and side chats can have several tabs; the others are one of a kind. */
 export function open(kind: Kind) {
-  if (kind !== "terminal" && kind !== "chat") {
+  if (kind !== "terminal" && kind !== "chat" && kind !== "browser" && kind !== "files") {
     const found = panel.tabs.find((t) => t.kind === kind);
     if (found) { if (!panel.open) toggle(true); select(found); return; }
   }
   if (kind === "terminal") openTerminal(current().cwd);
-  if (kind === "browser") openBrowser();
+  if (kind === "browser") openTab();
   if (kind === "chat") openSideChat();
   if (kind === "sim") openSim();
-  if (kind === "files") openFiles();
+  if (kind === "files") openCode(current().cwd);
   if (kind === "changes") openChanges();
   if (kind === "tasks") openTasks();
 }
@@ -181,14 +185,20 @@ export function normalise(input: string): string {
   return state.settings.search + encodeURIComponent(s);
 }
 
+/** A page in a tab of its own; one already showing it, or one still empty, is used instead. */
 export function openBrowser(url = "") {
-  const found = panel.tabs.find((x) => x.kind === "browser");
+  const tabs = panel.tabs.filter((x) => x.kind === "browser");
+  const found = url ? tabs.find((x) => (x.el as any).url === normalise(url)) ?? tabs.find((x) => !(x.el as any).url) : undefined;
   if (found) {
     if (!panel.open) toggle(true);
     select(found);
-    if (url) (found.el as any).go(url);
+    if (!(found.el as any).url) (found.el as any).go(url);
     return;
   }
+  openTab(url);
+}
+
+function openTab(url = "") {
   const t = add("browser", "Browser");
   t.el.innerHTML = `<div class="bar"><button class="icon" data-nav="back">${I.back}</button><button class="icon" data-nav="forward">${I.forward}</button>
     <button class="icon" data-nav="reload">${I.retry}</button><input placeholder="Search or enter a URL (localhost:3000 works)" spellcheck="false" /></div>
@@ -204,6 +214,7 @@ export function openBrowser(url = "") {
     if (!to.trim() || opening) return;
     const target = normalise(to);
     input.value = target;
+    (t.el as any).url = target;
     if (made) await invoke("browser_nav", { id: t.id, action: "go", url: target });
     else {
       opening = true;
@@ -217,7 +228,7 @@ export function openBrowser(url = "") {
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(input.value); });
   t.el.querySelectorAll<HTMLButtonElement>("[data-nav]").forEach((b) =>
     b.addEventListener("click", () => made && invoke("browser_nav", { id: t.id, action: b.dataset.nav })));
-  onNav(t.id, (u, loading) => { if (!loading) dispatchEvent(new Event("page-loaded")); input.value = u; t.title = u.replace(/^https?:\/\//, "").split("/")[0]; draw(); });
+  onNav(t.id, (u, loading) => { if (!loading) dispatchEvent(new CustomEvent("page-loaded", { detail: t.id })); (t.el as any).url = u; input.value = u; t.title = u.replace(/^https?:\/\//, "").split("/")[0]; draw(); });
   const observer = new ResizeObserver(() => t.sync!());
   observer.observe(view);
   t.close = () => { observer.disconnect(); invoke("browser_close", { id: t.id }); };
@@ -225,19 +236,21 @@ export function openBrowser(url = "") {
   if (url || state.settings.homepage) go(url || state.settings.homepage); else input.focus();
 }
 
-/** The browser tab for an agent: opened or brought forward, and resolved once the page has loaded. */
+/** The agents' own tab, so they never take over one of yours: resolved once the page has loaded. */
+let agentTab: Tab | null = null;
 export async function agentBrowser(url = ""): Promise<string> {
   const target = url ? normalise(url) : "";
+  const mine = agentTab && panel.tabs.includes(agentTab) ? agentTab : null;
+  if (!mine && !target) throw new Error("no page is open yet: use browser_open first");
+  let tab = mine;
   const loaded = new Promise<void>((resolve) => {
-    const done = () => { removeEventListener("page-loaded", done); resolve(); };
     if (!target) return resolve();
+    const done = (e?: Event) => { if (e && (e as CustomEvent).detail !== tab?.id) return; removeEventListener("page-loaded", done); resolve(); };
     addEventListener("page-loaded", done);
     setTimeout(done, 12_000);
   });
-  const existing = panel.tabs.find((x) => x.kind === "browser");
-  openBrowser(target);
-  const tab = panel.tabs.find((x) => x.kind === "browser")!;
-  if (!existing && !target) throw new Error("no page is open yet: use browser_open first");
+  if (tab) { if (!panel.open) toggle(true); select(tab); if (target) (tab.el as any).go(target); }
+  else { openTab(target); tab = agentTab = panel.active!; }
   await loaded;
   await new Promise((r) => setTimeout(r, target ? 700 : 0)); // let scripts draw the page
   return (tab.el as any).id_;
@@ -276,71 +289,83 @@ export async function changes(cwd: string): Promise<Change[]> {
 
 function openChanges() {
   const t = add("changes", "Changes");
+  let seq = 0;
   const load = async () => {
-    const cwd = current().cwd;
-    t.el.innerHTML = '<div class="hint">Reading changes…</div>';
+    const cwd = current().cwd, mine = ++seq;
+    if (!t.el.firstElementChild) t.el.innerHTML = '<div class="hint">Reading changes…</div>';
     const top = await git(cwd, "rev-parse", "--show-toplevel").then((s) => s.trim()).catch(() => "");
-    if (!top) { t.el.innerHTML = `<div class="hint">${esc(shortPath(cwd))} is not a git repository.</div>`; return; }
-    const list = await changes(top);
-    t.el.innerHTML = `<div class="bar"><span class="grow">${list.length} changed file${list.length === 1 ? "" : "s"} in ${esc(shortPath(top))}</span>
-      <button class="icon" title="Refresh">${I.retry}</button></div><div class="scroll">${list.map((c, i) =>
-      `<details data-i="${i}"><summary><span>${esc(c.path)}</span>${c.fresh ? "<em>new</em>" : `<b class="plus">+${c.add}</b><b class="minus">−${c.del}</b>`}</summary><pre></pre></details>`).join("")
-      || '<div class="hint">Nothing has changed.</div>'}</div>`;
-    t.el.querySelector(".bar button")!.addEventListener("click", load);
-    t.el.querySelectorAll<HTMLDetailsElement>("details").forEach((d) => d.addEventListener("toggle", async () => {
-      const c = list[+d.dataset.i!], pre = d.querySelector("pre")!;
-      if (!d.open || pre.textContent) return;
-      const text = c.fresh ? await invoke<string>("fs_read", { path: `${top}/${c.path}` }).then((s) => s.replace(/^/gm, "+")).catch(String)
-        : await git(top, "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", c.path).catch(String);
-      // git's headers go; a new file has none, so it gets a hunk of its own
-      const start = text.indexOf("\n@@");
-      pre.innerHTML = diffRows(c.fresh ? `@@ -0,0 +1 @@\n${text}` : start < 0 ? text : text.slice(start + 1).replace(/\n$/, ""));
-    }));
-  };
-  t.focus = () => {};
-  load();
-}
-
-/* --------------------------------------------------------------------- files */
-type Entry = { name: string; dir: boolean; size: number };
-
-/** Shows one file in the Files tab. */
-export function openFile(file: string) {
-  let t = panel.tabs.find((x) => x.kind === "files");
-  if (!t) openFiles(file);
-  else { if (!panel.open) toggle(true); select(t); (t.el as any).read(file); }
-}
-
-function openFiles(first = "") {
-  const t = add("files", "Files");
-  let path = first ? first.replace(/[/\\][^/\\]*$/, "") : current().cwd;
-  const list = async () => {
-    let entries: Entry[];
-    try { entries = await invoke<Entry[]>("fs_list", { path }); } catch (e) { t.el.innerHTML = `<div class="hint">${esc(String(e))}</div>`; return; }
-    t.el.innerHTML = `<div class="bar"><button class="icon" data-up title="Parent folder">${I.back}</button><span class="grow">${esc(shortPath(path))}</span>
-      <button class="icon" data-re title="Refresh">${I.retry}</button></div><div class="scroll rows">${entries.map((e, i) =>
-      `<div class="entry" data-i="${i}">${e.dir ? I.folder : I.file}<span>${esc(e.name)}</span></div>`).join("") || '<div class="hint">Empty folder.</div>'}</div>`;
-    t.el.querySelector("[data-up]")!.addEventListener("click", () => { path = path.replace(/[/\\][^/\\]+[/\\]?$/, "") || "/"; list(); });
-    t.el.querySelector("[data-re]")!.addEventListener("click", list);
-    t.el.querySelectorAll<HTMLElement>(".entry").forEach((row) => {
-      const e = entries[+row.dataset.i!], full = `${path.replace(/\/$/, "")}/${e.name}`;
-      row.addEventListener("click", () => { if (e.dir) { path = full; list(); } else read(full); });
-      contexts.set(row, (): Item[] => [
-        { label: "Open", run: () => row.click() },
-        { label: "Copy path", run: () => { navigator.clipboard.writeText(full); } },
-        { label: e.dir ? "Open terminal here" : "Open terminal in folder", run: () => openTerminal(e.dir ? full : path) },
-      ]);
+    if (!top) { t.el.innerHTML = `<div class="hint">${I.changes}<b>No repository</b><span>${esc(shortPath(cwd))} is not under git, so there is nothing to compare against.</span></div>`; return; }
+    const branch = await git(top, "branch", "--show-current").then((s) => s.trim()).catch(() => "");
+    const patch = await git(top, "-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "HEAD").catch(() => "");
+    const list: FileChange[] = parsePatch(patch);
+    const fresh = await git(top, "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard").catch(() => "");
+    for (const path of fresh.split("\n").filter(Boolean).slice(0, 60)) {
+      const text = await invoke<string>("fs_read", { path: `${top}/${path}` }).catch(() => null);
+      const lines = text === null ? [] : text.replace(/\n$/, "").split("\n");
+      list.push({ path, status: "A", binary: text === null, add: lines.length, del: 0,
+        patch: text === null ? "" : `@@ -0,0 +1 @@\n${lines.slice(0, 400).map((l) => "+" + l).join("\n")}` });
+    }
+    if (mine !== seq) return;
+    const add = list.reduce((n, f) => n + f.add, 0), del = list.reduce((n, f) => n + f.del, 0);
+    const WORD = { A: "New", D: "Deleted", R: "Renamed", M: "" };
+    const shown = new Set([...t.el.querySelectorAll<HTMLDetailsElement>("details[open]")].map((d) => d.dataset.path!));
+    const first = !t.el.querySelector(".fcard");
+    t.el.innerHTML = `<div class="top"><div><b>${list.length} file${list.length === 1 ? "" : "s"} changed</b><span class="plus">+${add.toLocaleString("en-US")}</span><span class="minus">−${del.toLocaleString("en-US")}</span></div>
+      <small>${branch ? `${esc(branch)} · ` : ""}${esc(shortPath(top))}</small><span class="grow"></span>${list.length ? '<button data-fold>Collapse all</button>' : ""}<button class="icon" data-again title="Refresh">${I.retry}</button></div>
+      <div class="scroll">${list.map((f, i) => {
+        const cut = f.path.lastIndexOf("/");
+        return `<details class="fcard" data-i="${i}" data-path="${esc(f.path)}"><summary><i class="chev">${I.chevron}</i>${icon(f.path)}<span><b>${esc(f.path.slice(cut + 1))}</b><small>${esc(f.path.slice(0, Math.max(0, cut)))}</small></span>
+          ${WORD[f.status] ? `<em class="${f.status}">${WORD[f.status]}</em>` : ""}${f.binary ? "<small>binary</small>" : `<span class="plus">+${f.add}</span><span class="minus">−${f.del}</span>`}
+          ${f.status === "D" ? "" : `<button class="icon" data-edit title="Open in the editor">${I.file}</button>`}</summary></details>`;
+      }).join("") || `<div class="hint">${I.changes}<b>All clean</b><span>Nothing has changed since the last commit.</span></div>`}</div>`;
+    const fill = (d: HTMLDetailsElement) => {
+      const f = list[+d.dataset.i!];
+      if (d.open && !d.querySelector(".diff, .none")) d.insertAdjacentHTML("beforeend", f.patch ? diffRows(f.patch) : '<p class="none">No text changes to show.</p>');
+    };
+    t.el.querySelectorAll<HTMLDetailsElement>("details").forEach((d, i) => {
+      d.addEventListener("toggle", () => fill(d));
+      d.open = first ? i < 3 : shown.has(d.dataset.path!);
+      fill(d);
+      d.querySelector("[data-edit]")?.addEventListener("click", (e) => { e.preventDefault(); openFile(`${top}/${d.dataset.path}`, top); });
     });
+    t.el.querySelector("[data-again]")!.addEventListener("click", load);
+    t.el.querySelector("[data-fold]")?.addEventListener("click", () => t.el.querySelectorAll("details").forEach((d) => (d.open = false)));
   };
-  const read = async (file: string) => {
-    const text = await invoke<string>("fs_read", { path: file }).catch((e) => `Can't show this file: ${e}`);
-    t.el.innerHTML = `<div class="bar"><button class="icon" title="Back">${I.back}</button><span class="grow">${esc(shortPath(file))}</span></div>
-      <div class="scroll">${/\.md$/i.test(file) ? `<div class="msg ai doc">${render(text)}</div>` : `<pre class="source">${esc(text)}</pre>`}</div>`;
-    t.el.querySelector(".bar button")!.addEventListener("click", list);
-    t.el.querySelectorAll("a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); if (/^https?:/.test(a.href)) ui.browser(a.href); }));
-  };
-  (t.el as any).read = read;
-  if (first) read(first); else list();
+  const again = () => { if (panel.open && panel.active === t) void load(); };
+  addEventListener("reply-done", again);
+  t.close = () => removeEventListener("reply-done", again);
+  t.focus = () => void load();
+  void load();
+}
+
+/* ---------------------------------------------------------------------- code */
+const ides = new Map<Tab, Ide>();
+
+/** The editor for one folder: a chat's own, one tab each. */
+export function openCode(folder: string): Ide {
+  let t = [...ides.keys()].find((x) => (x.el as any).root === folder);
+  if (t) { if (!panel.open) toggle(true); select(t); return ides.get(t)!; }
+  t = add("files", folder.split(/[/\\]/).filter(Boolean).pop() ?? "Code");
+  (t.el as any).root = folder;
+  // an editor needs more room than the other tabs
+  const wide = Math.min(innerWidth - 620, innerWidth * .62);
+  if (root().offsetWidth < wide) document.documentElement.style.setProperty("--panel", wide + "px");
+  const editor = ide(t.el, folder, openTerminal, openBrowser);
+  ides.set(t, editor);
+  const again = () => { if (panel.open && panel.active === t) editor.refresh(); };
+  addEventListener("focus", again);
+  addEventListener("reply-done", again);
+  const tab = t;
+  t.close = () => { removeEventListener("focus", again); removeEventListener("reply-done", again); ides.delete(tab); editor.destroy(); };
+  t.focus = () => editor.refresh();
+  sync();
+  return editor;
+}
+
+/** A file in the editor of the chat's folder, or of its own folder when it is outside. */
+export function openFile(file: string, folder = current().cwd) {
+  const base = folder.replace(/[/\\]+$/, "");
+  openCode(file.startsWith(base + "/") ? base : file.replace(/\/[^/]*$/, "") || "/").open(file);
 }
 
 /* --------------------------------------------------------------------- tasks */
@@ -414,7 +439,8 @@ export function openSources(list: Source[], images: { src: string; alt: string }
   if (!t) t = add("sources", "Sources");
   else { if (!panel.open) toggle(true); select(t); }
   t.el.innerHTML = `<div class="scroll">${images.length ? `<div class="gallery">${images.map((i) => `<figure><img src="${esc(i.src)}" alt="${esc(i.alt)}"><figcaption>${esc(i.alt)}</figcaption></figure>`).join("")}</div>` : ""}
-    <h3>Sources</h3>${list.map((s) => `<button class="source" data-url="${esc(s.url)}">${badge(s.site)}<span><small>${esc(s.site)}</small><b>${esc(s.title)}</b></span></button>`).join("")}</div>`;
+    <h3>Sources</h3>${list.map((s) => `<button class="source" data-url="${esc(s.url)}">${badge(s.site)}<span><small>${esc(s.site)}</small><b data-title="${esc(s.url)}">${esc(s.title)}</b></span></button>`).join("")}</div>`;
+  titles(t.el);
   t.el.querySelectorAll<HTMLElement>(".source").forEach((b) => b.addEventListener("click", () => ui.browser(b.dataset.url!)));
 }
 
@@ -424,7 +450,6 @@ export function openPreview(html: string) {
   if (!t) t = add("preview", "Preview");
   else { if (!panel.open) toggle(true); select(t); }
   const frame = document.createElement("iframe");
-  frame.setAttribute("sandbox", "allow-scripts");
-  frame.srcdoc = html;
   t.el.replaceChildren(frame);
+  void load(frame, html);
 }

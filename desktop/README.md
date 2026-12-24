@@ -29,6 +29,17 @@ and background tasks; an activity panel; Preferences; custom right-click menus.
 - **Long commands:** Claude Code's shell limit is raised to two hours, and the local agent waits up to an hour.
   Anything an assistant leaves in the background stops when its reply ends.
 
+## The chat
+
+A reply is a list of steps and words. Steps (`src/worklog.ts`) open to the full call and its output; once the reply
+ends they fold under "Worked for…". `src/blocks.ts` dresses up markdown (highlighting, tables, callouts, Mermaid).
+
+A ```` ```widget ```` block is run in place as a small page. It is served by `src-tauri/src/widget.rs` under its own
+rules (scripts yes, network no) in a sandboxed frame, so it can reach neither the app nor the internet.
+
+The work log, turn folding, code and table tools follow [T3 Code](https://github.com/pingdotgg/t3code) (MIT,
+© 2026 T3 Tools Inc.), rebuilt here without React.
+
 ## Run and build
 
 Needs Node 20+ and Rust.

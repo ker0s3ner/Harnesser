@@ -6,22 +6,27 @@ mod agent;
 mod browser;
 mod changes;
 mod codex;
+mod logs;
 mod news;
+mod opener;
 mod procs;
 mod sim;
 mod store;
 mod term;
+mod titles;
 mod tools;
 mod trackers;
 mod models;
 mod voice;
 mod update;
 mod usage;
+mod widget;
 
 use tauri::Manager;
 
 fn main() {
     procs::fix_path(); // apps opened from Finder / Explorer don't inherit the shell's PATH
+    opener::install(); // websites stay in the built-in browser
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
@@ -29,20 +34,24 @@ fn main() {
         .manage(procs::Procs::default())
         .manage(voice::Speech::default())
         .manage(term::Terms::default())
+        .manage(widget::Widgets::default())
+        .register_uri_scheme_protocol("widget", widget::serve)
+        .setup(|app| { opener::watch(app.handle().clone()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
-            procs::env_info, procs::proc_start, procs::proc_capture, procs::shell_start, procs::proc_stdin,
+            procs::env_info, procs::proc_start, procs::proc_capture, procs::shell_start, procs::proc_stdin, procs::proc_eof,
             procs::proc_kill, procs::http_get, procs::http_stream,
             term::pty_open, term::pty_write, term::pty_resize, term::pty_close,
             browser::browser_open, browser::browser_bounds, browser::browser_nav, browser::browser_close, browser::browser_eval,
             agent::agent_read, agent::agent_write, agent::agent_list, agent::agent_search,
             sim::sim_list, sim::sim_boot, sim::sim_shot, sim::sim_action,
             store::store_read, store::store_write, store::memory_append, store::chat_log,
-            store::import_scan, store::save_image, store::fs_list, store::fs_read, store::codex_limits,
-            usage::usage_scan, usage::usage_prices, codex::codex_account, codex::codex_reset, news::news, changes::git_snapshot, changes::git_changes,
+            store::import_scan, logs::log_list, logs::log_read, store::save_image, store::fs_list, store::fs_read, store::codex_limits,
+            usage::usage_scan, usage::usage_prices, codex::codex_account, codex::codex_reset, news::news, titles::page_title, changes::git_snapshot, changes::git_changes,
             trackers::tracker_save, trackers::tracker_forget, trackers::tracker_status, trackers::tracker_items,
             tools::pick_folder, tools::notify, tools::gh_list, tools::gh_mine,
             voice::voice_ready, voice::voice_download, voice::voice_transcribe, models::hf_search, models::hf_files, tools::provider_updates, tools::provider_update,
             update::app_version, update::update_check, update::update_install,
+            widget::widget_put,
         ])
         .build(tauri::generate_context!())
         .expect("Harnesser failed to start")

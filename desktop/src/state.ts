@@ -3,8 +3,9 @@ import { FileChange } from "./diff";
 import { recall } from "./memory";
 import { PROVIDERS, Todo } from "./providers";
 
-export type Msg = { role: "user" | "assistant" | "tool" | "error" | "shell" | "note"; text: string; provider?: string; model?: string; at?: number; images?: string[];
-  took?: number; changes?: FileChange[] }; // on the user's message: how its reply went
+export type Msg = { role: "user" | "assistant" | "tool" | "thought" | "error" | "shell" | "note"; text: string; provider?: string; model?: string; at?: number; images?: string[];
+  took?: number; changes?: FileChange[]; // on the user's message: how its reply went
+  call?: string; done?: boolean; failed?: boolean; detail?: string; diff?: boolean; output?: string }; // on a tool's: what it was asked and what came back
 export type Kind = "chat" | "code";
 export type Chat = {
   kind: Kind; id: string; title: string; provider: string; model: string; effort: string; cwd: string; node: string;
@@ -12,7 +13,9 @@ export type Chat = {
   pinned?: boolean; named?: "auto" | "user";
   settled?: boolean; unread?: boolean; noMemory?: boolean;
   todos?: Todo[];
+  allowed?: string[]; // what you let it do for as long as this chat lasts
   draft?: string; // typed, not yet sent
+  context?: { used?: number; size?: number }; // how full the model's window was after the last reply
 };
 export type Node = { id: string; kind: string; name: string; parent: string | null; path: string; folders?: string[]; instructions?: string; desc?: string; created?: string; isolated?: boolean };
 
@@ -28,6 +31,7 @@ const DEFAULTS = {
   paid: [] as string[], voiceLang: "", voiceWords: "", voiceTidy: true, sideWidth: 264, season: "auto" as "auto" | "spring" | "summer" | "autumn" | "winter" | "off",
   notify: true, toasts: true, confirmDelete: true, confirmTerminal: true, wrap: false, uiFont: "", monoFont: "", monoSize: 12.5,
   projectOrder: "name" as "name" | "recent", hideNav: [] as string[], seenVersion: "",
+  approvals: {} as Record<string, string[]>, // by folder: allowed from now on
   prices: [] as { model: string; as: string; input: number; output: number; read: number | null; write: number | null }[],bg: "none", bgColor: "#1f2a44", bgDim: 65, bgBlur: 0, glass: true, ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234", home: "",
 };
 export type Settings = typeof DEFAULTS;
@@ -89,7 +93,7 @@ let timer: number | undefined;
 export function save() {
   clearTimeout(timer);
   timer = window.setTimeout(() => {
-    const chats = state.chats.filter((c) => c.messages.length || c.draft).map((c) => ({ ...c, messages: c.messages.slice(-200) }));
+    const chats = state.chats.filter((c) => c.messages.length || c.draft).map((c) => ({ ...c, messages: c.messages.slice(-400) }));
     invoke("store_write", { name: "desktop.json", text: JSON.stringify({ ...state, chats }) });
   }, 300);
 }

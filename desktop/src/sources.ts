@@ -1,5 +1,6 @@
 // Citations in a reply become small pills with a hover card, and are listed with the reply's pictures
 // in the side panel. Icons are letters drawn here: fetching a site's own icon would tell it what you read.
+import { invoke } from "./api";
 import { esc } from "./md";
 
 export type Source = { url: string; title: string; site: string };
@@ -10,17 +11,42 @@ export const badge = (site: string) => `<i class="badge" style="background:hsl($
 function read(a: HTMLAnchorElement): Source | null {
   if (!/^https?:/i.test(a.getAttribute("href") ?? "")) return null;
   const host = new URL(a.href).hostname.replace(/^www\./, "");
-  const text = (a.textContent ?? "").trim();
-  return { url: a.href, title: text && !/^https?:|^\[?\d+\]?$/.test(text) ? text : host, site: host };
+  // the link's words are the writer's sentence, not the page's name
+  return { url: a.href, title: stand(new URL(a.href), host), site: host };
 }
 
-/** A link with nothing but punctuation and other links after it is a citation, not part of the sentence. */
-function trails(a: Element): boolean {
-  for (let n = a.nextSibling; n; n = n.nextSibling) {
-    if (n instanceof HTMLAnchorElement || n instanceof HTMLBRElement) continue;
-    if (!/^[\s.,;:()[\]|·]*$/.test(n.textContent ?? "")) return false;
-  }
-  return true;
+/** What to show until the page's own title arrives, or if it has none: the end of its address. */
+function stand(url: URL, host: string): string {
+  const last = url.pathname.split("/").filter(Boolean).pop() ?? "";
+  try { return decodeURIComponent(last).replace(/\.(html?|php|aspx?)$/i, "").replace(/[-_]+/g, " ") || host; } catch { return host; }
+}
+
+const names = new Map<string, Promise<string>>();
+/** Puts the page's own title into each `[data-title]` under `root`. */
+export function titles(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>("[data-title]").forEach(async (el) => {
+    const url = el.dataset.title!;
+    if (!names.has(url)) names.set(url, invoke<string>("page_title", { url })
+      .then((t) => (t ? new DOMParser().parseFromString(t, "text/html").body.textContent ?? "" : "")).catch(() => ""));
+    const name = await names.get(url)!;
+    if (name) el.textContent = name;
+  });
+}
+
+/** A citation stands after its sentence, in brackets or past the full stop. A link whose words the sentence
+    needs is left alone, however it is wrapped in bold or italics. */
+function cites(a: Element): boolean {
+  const block = a.closest("p, li, h1, h2, h3, h4, h5, h6, blockquote, div") ?? a.parentElement!;
+  const beside = (after: boolean) => {
+    const range = document.createRange();
+    range.selectNodeContents(block);
+    if (after) range.setStartAfter(a); else range.setEndBefore(a);
+    const part = range.cloneContents();
+    // a nested list is its own text, and the other citations in a row don't count
+    part.querySelectorAll("a, ul, ol").forEach((n) => n.remove());
+    return part.textContent ?? "";
+  };
+  return /^[\s.,;:()[\]|·]*$/.test(beside(true)) && /[.!?…:;([|·—–]["'”’)\]]*[\s,]*$/.test(beside(false));
 }
 
 export function cite(msg: HTMLElement): Source[] {
@@ -30,7 +56,7 @@ export function cite(msg: HTMLElement): Source[] {
     const s = read(a);
     if (!s) return;
     found.set(s.url, s);
-    if (!a.closest("pre, code, table") && trails(a) && (a.previousSibling?.textContent?.trim() || a.parentElement!.childNodes.length > 1)) cited.push([a, s]);
+    if (!a.closest("pre, code, table") && cites(a)) cited.push([a, s]);
   });
   // neighbouring citations share one pill: "Quanta +2"
   let pill: HTMLAnchorElement | null = null, group: Source[] = [];
@@ -76,13 +102,14 @@ export function hoverCards(box: HTMLElement, open: (url: string) => void) {
     card.className = "citecard";
     for (const s of JSON.parse(pill.dataset.cites!) as Source[]) {
       const b = document.createElement("button");
-      b.innerHTML = `<small>${badge(s.site)}${esc(s.site)}</small><b>${esc(s.title)}</b>`;
+      b.innerHTML = `<small>${badge(s.site)}${esc(s.site)}</small><b data-title="${esc(s.url)}">${esc(s.title)}</b>`;
       b.addEventListener("click", () => { drop(); open(s.url); });
       card.appendChild(b);
     }
     card.addEventListener("mouseenter", () => clearTimeout(leaving));
     card.addEventListener("mouseleave", drop);
     document.body.appendChild(card);
+    titles(card);
     const r = pill.getBoundingClientRect();
     card.style.left = Math.max(8, Math.min(r.left, innerWidth - card.offsetWidth - 8)) + "px";
     card.style.top = (r.bottom + card.offsetHeight + 6 < innerHeight ? r.bottom + 4 : r.top - card.offsetHeight - 4) + "px";

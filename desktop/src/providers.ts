@@ -5,7 +5,10 @@ import { invoke, onProc, uid } from "./api";
 export type Ev =
   | { kind: "session"; id: string }
   | { kind: "text"; text: string }
-  | { kind: "tool"; text: string }
+  | { kind: "tool"; text: string; id?: string; detail?: string; diff?: boolean }
+  | { kind: "result"; id: string; output: string; failed: boolean } // how the call with this id went
+  | { kind: "thought"; text: string }
+  | { kind: "context"; used?: number; size?: number } // tokens in the model's window, and its size
   | { kind: "todos"; todos: Todo[] }
   | { kind: "phase"; text: string }
   | { kind: "limits"; windows: Record<string, { utilization?: number; resetsAt?: number }> }
@@ -21,10 +24,6 @@ export function todosOf(list: any): Todo[] {
     status: t.completed || /^(completed|done|cancelled)$/.test(t.status) ? "completed" : t.status === "in_progress" ? "in_progress" : "pending",
   })).filter((t) => t.text);
 }
-/** A tool call: a task list is drawn as one, anything else is a line in the transcript. */
-const used = (emit: (e: Ev) => void, name: string, input: any) =>
-  emit(TODO_TOOL.test(name) ? { kind: "todos", todos: todosOf(input?.todos) } : { kind: "tool", text: short(name, input) });
-
 export type Model = [id: string, label: string, efforts?: string[]];
 
 export type Turn = {
@@ -36,6 +35,8 @@ export type Turn = {
   host?: Host; // set in coding chats: local models then work as agents
   context?: number; // tokens a local model is given
   fast?: boolean; // the quicker, costlier tier, where there is one
+  allowed?: string[]; // rules you have already approved
+  ask?(request: { tool: string; detail: string; why?: string; rules: string[] }): Promise<boolean>; // the tool may stop and ask
 };
 
 export type Provider = {
@@ -53,6 +54,31 @@ const short = (name: string, input: any): string => {
   }
   return name;
 };
+/** Long output keeps its start and its end: the error is usually at the bottom. */
+export const clip = (s: string, n = 4000) => (s.length > n ? `${s.slice(0, n / 2)}\n… ${s.length - n} characters left out …\n${s.slice(-n / 2)}` : s);
+const signed = (text: unknown, sign: string) => String(text ?? "").split("\n").map((l) => sign + l).join("\n");
+/** What a call was asked to do, in full. Edits read as a diff. */
+export function detailOf(input: any): { detail?: string; diff?: boolean } {
+  if (!input || typeof input !== "object") return {};
+  if (input.command) return { detail: clip(String(input.command)) };
+  const edits = input.edits ?? (input.old_string != null ? [input] : null);
+  if (Array.isArray(edits)) return { detail: clip(edits.map((e: any) => `${signed(e.old_string, "-")}\n${signed(e.new_string, "+")}`).join("\n@@\n")), diff: true };
+  if (input.content != null && (input.file_path ?? input.path)) return { detail: clip(signed(input.content, "+")), diff: true };
+  // a path, a pattern or an address alone is already on the row
+  return Object.keys(input).length > 1 ? { detail: clip(JSON.stringify(input, null, 2)) } : {};
+}
+const textOf = (content: any): string => (typeof content === "string" ? content
+  : Array.isArray(content) ? content.map((c) => c?.text ?? (c?.type === "image" ? "[image]" : "")).join("\n") : content ? JSON.stringify(content) : "");
+/** A tool call: a task list is drawn as one, anything else is a row in the transcript. */
+const used = (emit: (e: Ev) => void, name: string, input: any, id?: string) =>
+  emit(TODO_TOOL.test(name) ? { kind: "todos", todos: todosOf(input?.todos) } : { kind: "tool", text: short(name, input), id, ...detailOf(input) });
+const result = (emit: (e: Ev) => void, id: string | undefined, output: unknown, failed = false) => {
+  if (id) emit({ kind: "result", id, output: clip(textOf(output).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trimEnd()), failed });
+};
+/** Claude and Qwen Code answer a call with a "user" message holding its results. */
+const results = (emit: (e: Ev) => void, e: any) => {
+  for (const b of Array.isArray(e.message?.content) ? e.message.content : []) if (b.type === "tool_result") result(emit, b.tool_use_id, b.content, !!b.is_error);
+};
 const json = (s: string): any => { try { return JSON.parse(s); } catch { return null; } };
 const withMemory = (t: Turn) => {
   const first = t.session ? "" : [t.guide, t.memory].filter(Boolean).join("\n\n");
@@ -61,14 +87,17 @@ const withMemory = (t: Turn) => {
 
 /** Spawn a CLI and feed each JSON line to `line`. */
 function cli(bin: string, args: string[], stdin: string, cwd: string, emit: (e: Ev) => void,
-             line: (e: any) => void, finished: () => boolean) {
+             line: (e: any, send: (reply: unknown) => void, eof: () => void) => void, finished: () => boolean) {
   const id = uid();
   let stderr = "", stopped = false, over = () => {};
   const done = new Promise<void>((resolve) => {
     over = resolve;
     onProc(id, (e) => {
       if (stopped) return;
-      if (e.kind === "out") { const j = json(e.data); if (j) line(j); }
+      if (e.kind === "out") {
+        const j = json(e.data);
+        if (j) line(j, (reply) => invoke("proc_stdin", { id, data: JSON.stringify(reply) + "\n" }), () => invoke("proc_eof", { id }));
+      }
       else if (e.kind === "err") stderr = (stderr + e.data + "\n").slice(-1500);
       else {
         if (!finished()) emit({ kind: "error", text: stderr.trim() || `${bin} exited without a reply` });
@@ -95,27 +124,55 @@ const claude: Provider = {
     if (t.session) args.push("--resume", t.session);
     if (t.oneShot) args.push("--tools", "", "--no-session-persistence");
     // newer models only keep a task list when asked for it; searching reads the web and changes nothing
-    else args.push("--allowedTools", t.yolo ? "TodoWrite" : "WebSearch,TodoWrite");
+    else {
+      args.push("--allowedTools", "TodoWrite", ...(t.yolo ? [] : ["WebSearch", ...(t.allowed ?? []).filter((r) => !r.startsWith("local:") && !r.startsWith("-"))]));
+      // what it may not do on its own, it asks about over the same pipe
+      if (!t.yolo && t.ask) args.push("--permission-prompt-tool", "stdio", "--disallowedTools", "AskUserQuestion");
+    }
     if (t.guide) args.push("--append-system-prompt", t.guide);
     const content = [
       ...t.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.data } })),
       { type: "text", text: withMemory({ ...t, guide: "" }) },
     ];
-    let done = false;
-    return cli("claude", args, JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n", t.cwd, emit, (e) => {
+    let done = false, window = 0;
+    return cli("claude", args, JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n", t.cwd, emit, (e, send, eof) => {
+      if (e.type === "control_request" && e.request?.subtype === "can_use_tool") {
+        const { tool_name: tool, input, description, permission_suggestions: offers } = e.request;
+        const offered: string[] = (offers ?? []).filter((o: any) => o.type === "addRules" && o.behavior === "allow")
+          .flatMap((o: any) => o.rules.map((r: any) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName)));
+        // without a suggestion only a whole tool can be named, which would be far too much for a shell or a file
+        const rules = offered.length ? offered : /^(Bash|Write|Edit|MultiEdit|NotebookEdit|Read)$/.test(tool) ? [] : [tool];
+        const answer = (ok: boolean) => send({ type: "control_response", response: { subtype: "success", request_id: e.request_id,
+          response: ok ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "The user did not allow that. Do something else, or explain what you need." } } });
+        const detail = String(input?.command ?? input?.url ?? input?.file_path ?? JSON.stringify(input, null, 2));
+        (t.ask ? t.ask({ tool, detail: clip(detail), why: description, rules }) : Promise.resolve(false)).then(answer, () => answer(false));
+        return;
+      }
+      if (e.type === "result") eof(); // it would otherwise wait for another message
       if (e.type === "system" && e.subtype === "init") emit({ kind: "session", id: e.session_id });
+      else if (e.type === "stream_event" && e.parent_tool_use_id) return; // a subagent's own words stay with it
       else if (e.type === "stream_event" && e.event?.delta?.type === "text_delta") emit({ kind: "text", text: e.event.delta.text });
+      else if (e.type === "stream_event" && e.event?.delta?.type === "thinking_delta") { if (e.event.delta.thinking) emit({ kind: "thought", text: e.event.delta.thinking }); }
       else if (e.type === "stream_event" && (e.event?.content_block?.type === "thinking" || e.event?.type === "message_start")) emit({ kind: "phase", text: "Thinking" });
       else if (e.type === "stream_event" && e.event?.content_block?.type === "tool_use") emit({ kind: "phase", text: "Working" });
       else if (e.type === "assistant" && !e.parent_tool_use_id) { // a subagent keeps a list of its own
         for (const b of e.message?.content ?? []) {
           // loading the list tool is housekeeping
-          if (b.type === "tool_use" && !(b.name === "ToolSearch" && /TodoWrite/.test(b.input?.query))) used(emit, b.name, b.input);
+          if (b.type === "tool_use" && !(b.name === "ToolSearch" && /TodoWrite/.test(b.input?.query))) used(emit, b.name, b.input, b.id);
         }
+        const u = e.message?.usage;
+        if (u) {
+          window = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.output_tokens ?? 0);
+          emit({ kind: "context", used: window });
+        }
+      } else if (e.type === "user" && !e.parent_tool_use_id) {
+        results(emit, e);
       } else if (e.type === "rate_limit_event") {
         if (e.rate_limit_info?.unifiedWindows) emit({ kind: "limits", windows: e.rate_limit_info.unifiedWindows });
       } else if (e.type === "result") {
         done = true;
+        const size = Math.max(0, ...Object.values<any>(e.modelUsage ?? {}).map((m) => m.contextWindow ?? 0));
+        if (size) emit({ kind: "context", size });
         if (e.is_error) emit({ kind: "error", text: e.result || "Claude failed" });
         else {
           const u = e.usage ?? {};
@@ -148,16 +205,27 @@ const codex: Provider = {
     args.push("-");
     let done = false;
     const warning = (m: string) => /model metadata for|fallback metadata/i.test(m);
+    const started = new Set<string>();
+    const call = (it: any) => {
+      if (started.has(it.id)) return;
+      if (it.type === "command_execution") emit({ kind: "tool", text: short("shell", it), id: it.id, ...detailOf({ command: it.command }) });
+      else if (it.type === "mcp_tool_call") emit({ kind: "tool", text: `mcp_tool_call: ${it.tool ?? ""}`, id: it.id, ...detailOf(it.arguments) });
+      else return;
+      started.add(it.id);
+    };
     return cli("codex", args, withMemory(t), t.cwd, emit, (e) => {
       const it = e.item ?? {};
       if (e.type === "thread.started") emit({ kind: "session", id: e.thread_id });
       else if (it.type === "todo_list") emit({ kind: "todos", todos: todosOf(it.items) });
-      else if (e.type === "item.started") emit({ kind: "phase", text: it.type === "reasoning" ? "Thinking" : "Working" });
+      else if (e.type === "item.started") { emit({ kind: "phase", text: it.type === "reasoning" ? "Thinking" : "Working" }); call(it); }
       else if (e.type === "item.completed") {
+        call(it);
         if (it.type === "agent_message") emit({ kind: "text", text: it.text + "\n\n" });
-        else if (it.type === "command_execution") emit({ kind: "tool", text: short("shell", it) });
-        else if (it.type === "file_change") emit({ kind: "tool", text: "edit: " + (it.changes ?? []).map((c: any) => c.path).join(", ") });
-        else if (it.type === "mcp_tool_call" || it.type === "web_search") emit({ kind: "tool", text: `${it.type}: ${it.tool ?? it.query ?? ""}` });
+        else if (it.type === "reasoning") { if (it.text) emit({ kind: "thought", text: it.text + "\n\n" }); }
+        else if (it.type === "command_execution") result(emit, it.id, it.aggregated_output, !!it.exit_code);
+        else if (it.type === "mcp_tool_call") result(emit, it.id, it.result?.content ?? it.error?.message, it.status === "failed");
+        else if (it.type === "file_change") emit({ kind: "tool", text: "edit: " + (it.changes ?? []).map((c: any) => c.path).join(", "), detail: (it.changes ?? []).map((c: any) => `${c.kind ?? "update"} ${c.path}`).join("\n") });
+        else if (it.type === "web_search") emit({ kind: "tool", text: `web_search: ${it.query ?? ""}` });
       } else if (e.type === "turn.completed") {
         done = true;
         emit({ kind: "usage", input: e.usage?.input_tokens ?? 0, output: e.usage?.output_tokens ?? 0 });
@@ -179,7 +247,8 @@ const gemini: Provider = {
     let done = false;
     return cli("gemini", args, prompt, t.cwd, emit, (e) => {
       if (e.type === "message" && e.role === "assistant") emit({ kind: "text", text: e.content ?? "" });
-      else if (e.type === "tool_use") used(emit, e.tool_name, e.parameters);
+      else if (e.type === "tool_use") used(emit, e.tool_name, e.parameters, e.tool_id);
+      else if (e.type === "tool_result") result(emit, e.tool_id, e.output ?? e.error?.message, e.status === "error");
       else if (e.type === "result") {
         done = true;
         if (e.status !== "success") emit({ kind: "error", text: JSON.stringify(e.error ?? e).slice(0, 400) });
@@ -249,7 +318,10 @@ const opencode: Provider = {
       if (e.sessionID && !sid) { sid = e.sessionID; emit({ kind: "session", id: sid }); }
       const p = e.part ?? {};
       if (e.type === "text") { got = true; emit({ kind: "text", text: p.text ?? "" }); }
-      else if (e.type === "tool_use") used(emit, p.tool ?? "tool", p.state?.input);
+      else if (e.type === "tool_use") {
+        used(emit, p.tool ?? "tool", p.state?.input, p.callID);
+        if (p.state?.status === "completed" || p.state?.status === "error") result(emit, p.callID, p.state.output ?? p.state.error, p.state.status === "error");
+      }
       else if (e.type === "step_finish") emit({ kind: "usage", input: p.tokens?.input ?? 0, output: p.tokens?.output ?? 0 });
       else if (e.type === "error") { failed = true; emit({ kind: "error", text: JSON.stringify(e.error).slice(0, 400) }); }
     }, () => got || failed);
@@ -267,9 +339,11 @@ const qwen: Provider = {
     return cli("qwen", args, withMemory(t) + t.images.map((i) => ` @${i.path}`).join(""), t.cwd, emit, (e) => {
       if (e.type === "system" && e.subtype === "init") emit({ kind: "session", id: e.session_id });
       else if (e.type === "stream_event" && e.event?.delta?.type === "text_delta") { streamed = true; emit({ kind: "text", text: e.event.delta.text }); }
+      else if (e.type === "stream_event" && e.event?.delta?.type === "thinking_delta") { if (e.event.delta.thinking) emit({ kind: "thought", text: e.event.delta.thinking }); }
+      else if (e.type === "user") results(emit, e);
       else if (e.type === "assistant") {
         for (const b of e.message?.content ?? []) {
-          if (b.type === "tool_use") used(emit, b.name, b.input);
+          if (b.type === "tool_use") used(emit, b.name, b.input, b.id);
           else if (b.type === "text" && !streamed && !b.text.startsWith("[API Error")) emit({ kind: "text", text: b.text });
         }
         streamed = false;

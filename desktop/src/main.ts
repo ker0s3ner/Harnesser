@@ -1,3 +1,5 @@
+import { fnKeys } from "./keys";
+import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
 import "katex/dist/katex.min.css";
 import "./style.css";
@@ -83,6 +85,7 @@ const actions: Record<string, () => void> = {
   changes: () => side.open("changes"), browser: () => side.open("browser"), files: () => side.open("files"),
   terminal: () => side.open("terminal"), sidechat: () => side.open("chat"),
   model: () => ui.modelPicker(current()), prefs: () => preferences(),
+  find: () => view.search.open(),
 };
 
 function editMenu(field: HTMLInputElement | HTMLTextAreaElement): Item[] {
@@ -176,7 +179,10 @@ async function boot() {
   Object.assign(ui, { show, refresh, active: () => view.chat.id, modelPicker: (chat: Chat, anchor?: Element) => modelPicker(chat, anchor ?? document.querySelector(".dock .model"), () => { redraw(chat.id); refresh(); }), prefs: (tab?: string) => preferences(tab), browser: side.openBrowser,
                       preview: side.openPreview, agentBrowser: side.agentBrowser, sources: side.openSources, file: side.openFile, terminal: side.openTerminal });
   shell();
+  fnKeys();
   side.setup(current, (a) => pretty(combo(a)));
+  // `open` and $BROWSER in agents and terminals arrive here (opener.rs)
+  void listen<string>("open-url", (e) => side.openBrowser(e.payload));
   setupSidebar(() => view?.chat.id ?? "", removeChat);
   side.draw();
   show(latest(state.settings.mode));
@@ -195,7 +201,7 @@ async function boot() {
       // with something open, Esc only closes that
       const open = document.querySelector(".menu, .modal, .onboard:not([hidden])");
       closeMenus();
-      if (!open && !(e.target as HTMLElement).closest("input, textarea, .xterm")) running.get(current().id)?.stop();
+      if (!open && !(e.target as HTMLElement).closest("input, textarea, .xterm, .cm-editor")) running.get(current().id)?.stop();
       return;
     }
     if (document.querySelector(".onboard:not([hidden])")) return; // no shortcuts behind the welcome screen

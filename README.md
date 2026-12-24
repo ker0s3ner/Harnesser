@@ -23,7 +23,7 @@ Qwen Code, Ollama and LM Studio, each with its own sign-in. No API keys to paste
 ## In this repository
 
 - [`desktop/`](desktop/README.md): the desktop app (Tauri; macOS and Windows)
-- [`aiterm/`](aiterm/README.md): the terminal version (Python; launch with `./term`, macOS and Linux)
+- [`aiterm/`](aiterm/README.md): the terminal version (Python; launch with `./harnesser`, macOS and Linux)
 - `docs/`: the [website](https://ker0s3ner.github.io/Harnesser/)
 
 Harnesser is not affiliated with the makers of the tools it runs.

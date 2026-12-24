@@ -1,6 +1,6 @@
 //! Browser panes are real child webviews laid over the pane. They have no IPC access.
 use serde::Serialize;
-use tauri::{webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
+use tauri::{webview::{NewWindowResponse, PageLoadEvent}, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewBuilder, WebviewUrl};
 
 #[derive(Serialize, Clone)]
 struct Nav { id: String, url: String, loading: bool }
@@ -14,7 +14,10 @@ fn web(url: &str) -> Result<Url, String> {
 const ERRORS: &str = r#"(()=>{const log=(window.__hxErrors=[]),add=(m)=>{if(log.length<30)log.push(String(m).slice(0,300))};
 addEventListener('error',(e)=>add(e.message||('failed to load '+(e.target.src||e.target.href))),true);
 addEventListener('unhandledrejection',(e)=>add(e.reason));
-const own=console.error;console.error=(...a)=>{add(a.join(' '));own.apply(console,a)}})()"#;
+const own=console.error;console.error=(...a)=>{add(a.join(' '));own.apply(console,a)}
+// this webview types the key codes of Home, End and friends as empty boxes
+addEventListener('beforeinput',(e)=>{if(/[\uF700-\uF7FF]/.test(e.data||''))e.preventDefault()},true);
+})()"#;
 
 fn label(id: &str) -> String { format!("browser-{id}") }
 
@@ -25,9 +28,15 @@ fn fit(width: f64) -> f64 { (width / 800.0).clamp(0.65, 1.0) }
 pub async fn browser_open(app: AppHandle, id: String, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
     let window = app.get_window("main").ok_or("no window")?;
     let (handle, pane) = (app.clone(), id.clone());
+    let opener = app.clone();
     let builder = WebviewBuilder::new(label(&id), WebviewUrl::External(web(&url)?))
         .initialization_script(ERRORS)
         .on_navigation(|u| matches!(u.scheme(), "http" | "https" | "about"))
+        // links and pop-ups that want a window of their own get a tab of their own
+        .on_new_window(move |u, _| {
+            if matches!(u.scheme(), "http" | "https") { let _ = opener.emit_to("main", "open-url", u.to_string()); }
+            NewWindowResponse::Deny
+        })
         .on_page_load(move |_, p| {
             let loading = matches!(p.event(), PageLoadEvent::Started);
             let _ = handle.emit_to("main", "nav", Nav { id: pane.clone(), url: p.url().to_string(), loading });

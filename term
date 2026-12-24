@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch the aiterm workspace (chats | conversation | context) from any directory.
+# Launch the Harnesser terminal workspace (chats | conversation | context) from any directory.
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}"
 exec "$DIR/.venv-term/bin/python" -m aiterm "$@"

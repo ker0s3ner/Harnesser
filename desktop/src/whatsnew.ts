@@ -8,6 +8,29 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.0.0", groups: [
+    ["New", [
+      "Claude asks in the chat before it runs something: allow it once, for that chat, or always in that folder.",
+      "Files is now Code: an editor for the chat's folder, with a file tree, search, tabs and saving.",
+      "Several browser tabs. Links that open a new window get a tab of their own.",
+      "Changes has been redrawn, with the branch, totals and a button to open each file in the editor.",
+      "Bring your chats with you: ChatGPT, Claude and Gemini exports, and Claude Code and Codex history, from Settings → Data.",
+      "Websites stay in Harnesser: agents, terminals and dev servers open pages in the built-in browser.",
+      "A cleaner page for downloading local models.",
+      "Sources show each page's own title.",
+      "Arrow keys no longer type empty boxes at the end of the text.",
+      "The terminal version is now Harnesser too, with the Ĥ, a message queue, /import, /pull and a list of changed files.",
+      "Each step of a reply has its own row: open one to see the command and its output, or the lines it changed. Thinking shows too, where the model shares it.",
+      "A finished reply folds its working-out under “Worked for…”, leaving the answer.",
+      "Replies can draw widgets (small interactive pages) and Mermaid diagrams right in the chat.",
+      "Code is highlighted, with wrap, copy and “run in terminal”. Tables copy as Markdown or CSV.",
+      "⌘F finds text in a chat, marks down the left jump between your messages, and pictures open large.",
+      "With Claude, a ring by the model name shows how full its context is.",
+    ]],
+    ["Fixed", [
+      "HTML previews can run their scripts in the installed app.",
+    ]],
+  ] },
   { version: "0.4.4", groups: [
     ["New", [
       "This screen: after each update, it says what changed.",

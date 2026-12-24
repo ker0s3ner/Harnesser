@@ -1,11 +1,12 @@
 // Our own coding agent for models that only come with a chat server (Ollama, LM Studio). It gives them files,
 // commands and the in-app browser, and keeps the loop simple enough for a small model like gemma4:e4b.
 import { invoke, onProc, uid } from "./api";
-import { Ev, todosOf, Turn } from "./providers";
+import { clip as keep, detailOf, Ev, todosOf, Turn } from "./providers";
 
 /** What the window lends the agent. */
 export type Host = {
-  confirm(title: string, detail: string): Promise<boolean>;
+  /** `rule` names what "allow from now on" would cover; without one it is asked every time. */
+  confirm(tool: "run" | "open" | "page", detail: string, rule?: string): Promise<boolean>;
   /** Opens or shows the browser tab, going to `url` if given, and resolves with its id once loaded. */
   browser(url?: string): Promise<string>;
 };
@@ -105,7 +106,7 @@ export type Context = { cwd: string; yolo: boolean; host: Host; signal: { stop?:
 /** One tool call. Failures come back as text, so the model can read them and try again. */
 export async function useTool(name: string, args: any, c: Context): Promise<string> {
   const root = c.cwd, path = String(args.path ?? "");
-  const allowed = async (title: string, detail: string) => c.yolo || (await c.host.confirm(title, detail));
+  const allowed = async (tool: "run" | "open" | "page", detail: string, rule?: string) => c.yolo || (await c.host.confirm(tool, detail, rule));
   const refused = "The user did not allow that. Do something else, or explain what you need.";
   let at = "";
   const offsite = async () => {
@@ -136,18 +137,18 @@ export async function useTool(name: string, args: any, c: Context): Promise<stri
     if (name === "run_command") {
       const cmd = String(args.command ?? "").trim();
       if (!cmd) return "command is missing";
-      if (!(await allowed("Let the local model run this command?", cmd))) return refused;
+      if (!(await allowed("run", cmd, `local:run:${cmd}`))) return refused;
       return await command(cmd, root, c.signal, c.patience ?? 3_600_000);
     }
     if (name === "browser_open") {
       const url = String(args.url ?? "");
       // an address can carry file contents out, so anything off this computer is asked about
-      if (!local(url) && !(await allowed("Let the local model open this page?", url))) return refused;
+      if (!local(url) && !(await allowed("open", url, `local:open:${url}`))) return refused;
       return await page(await c.host.browser(url));
     }
     if (name === "browser_read") return await page(await c.host.browser());
     if (name === "browser_click" || name === "browser_type") {
-      if ((await offsite()) && !(await allowed("Let the local model use this web page?", name === "browser_type" ? `Type “${args.text}”` : `Click control ${args.number}`))) return refused;
+      if ((await offsite()) && !(await allowed("page", name === "browser_type" ? `Type “${args.text}”` : `Click control ${args.number}`))) return refused;
       const js = act(Number(args.number), name === "browser_click" ? "e.click()" : typeInto(String(args.text ?? ""), !!args.enter));
       const said = JSON.parse(await invoke<string>("browser_eval", { id: at, js }));
       if (said !== "ok") return said ?? "the script failed";
@@ -173,7 +174,7 @@ export function trim(messages: any[], limit: number) {
 }
 
 /** One request to the model; `onText` streams Ollama's reply as it is written. */
-function ask(url: string, body: object, openai: boolean, signal: { stop?: () => void }, onText: (s: string) => void, onThink: () => void) {
+function ask(url: string, body: object, openai: boolean, signal: { stop?: () => void }, onText: (s: string) => void, onThink: (s: string) => void) {
   const id = uid();
   let text = "", thinking = "", failure = "", raw = "", input = 0, output = 0;
   const calls: Call[] = [];
@@ -186,7 +187,7 @@ function ask(url: string, body: object, openai: boolean, signal: { stop?: () => 
         const j = parse(e.data);
         if (!j) return;
         if (j.error) failure = j.error;
-        if (j.message?.thinking) { thinking += j.message.thinking; onThink(); }
+        if (j.message?.thinking) { thinking += j.message.thinking; onThink(j.message.thinking); }
         if (j.message?.content) { text += j.message.content; onText(j.message.content); }
         if (j.message?.tool_calls) calls.push(...j.message.tool_calls);
         if (j.done) { input = j.prompt_eval_count ?? 0; output = j.eval_count ?? 0; }
@@ -223,7 +224,8 @@ export function runAgent(openai: boolean, t: Turn, host: Host, emit: (e: Ev) => 
       trim(messages, context * 3);
       emit({ kind: "phase", text: "Thinking" });
       const reply = await ask(url, { model: t.model, messages, tools, stream: !openai, ...(openai ? {} : { options: { num_ctx: context } }) },
-        openai, signal, (text) => emit({ kind: "text", text }), () => emit({ kind: "phase", text: "Thinking" }));
+        openai, signal, (text) => emit({ kind: "text", text }),
+        (text) => { emit({ kind: "phase", text: "Thinking" }); emit({ kind: "thought", text }); });
       if (stopped) break;
       if (tools && /does not support tools/i.test(reply.failure)) {
         tools = undefined;
@@ -247,7 +249,8 @@ export function runAgent(openai: boolean, t: Turn, host: Host, emit: (e: Ev) => 
         const name = call.function.name;
         const args = typeof call.function.arguments === "string" ? parse(call.function.arguments) ?? {} : call.function.arguments ?? {};
         const shown = String(args.command ?? args.path ?? args.url ?? args.text ?? args.number ?? "").split("\n")[0].slice(0, 110);
-        if (name !== "update_tasks") emit({ kind: "tool", text: shown ? `${name}: ${shown}` : name });
+        const ran = uid(), edit = name === "edit_file" ? { old_string: args.old, new_string: args.new } : args;
+        if (name !== "update_tasks") emit({ kind: "tool", text: shown ? `${name}: ${shown}` : name, id: ran, ...detailOf(edit) });
         const key = name + JSON.stringify(args);
         same = key === last ? same + 1 : 0;
         last = key;
@@ -255,6 +258,7 @@ export function runAgent(openai: boolean, t: Turn, host: Host, emit: (e: Ev) => 
         const result = same >= 2 ? "You have made this exact call three times. Try something else, or finish."
           : name === "update_tasks" ? "shown"
           : await useTool(name, args, { cwd: t.cwd, yolo: t.yolo, host, signal });
+        if (name !== "update_tasks") emit({ kind: "result", id: ran, output: keep(result), failed: /^(error:|The user did not allow)|\n\[exit [1-9]\d*\]$/.test(result) });
         messages.push(openai ? { role: "tool", tool_call_id: call.id, content: result } : { role: "tool", tool_name: name, content: result });
       }
       if (step === 39) emit({ kind: "error", text: "Stopped after 40 steps. Say “continue” to carry on." });

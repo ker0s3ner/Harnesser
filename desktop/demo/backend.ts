@@ -40,11 +40,12 @@ const relative = (root: string) => Object.keys(files).filter((f) => f.startsWith
 
 function git(args: string[]) {
   const cwd = args[1], what = args.slice(4);
+  if (what.includes("--show-current")) return "main\n";
   if (what.includes("rev-parse")) return what.includes("--show-toplevel") ? cwd : "main\n";
-  if (what.includes("ls-files")) return what.includes("--others") ? "" : relative(cwd).join("\n");
+  if (what.includes("ls-files")) return what.includes("--others") && !what.includes("--cached") ? "" : relative(cwd).join("\n");
   if (what.includes("--numstat")) return "1\t1\tsrc/order/form.ts\n";
   if (what.includes("status")) return " M src/order/form.ts\n";
-  if (what.includes("diff")) return "@@ -1,3 +1,3 @@\n export function form(saved: Saved) {\n-  const order = { items: saved.items };\n+  const order = { items: saved.items, pickup: saved.pickup ?? nextOpening() };\n   return order;\n";
+  if (what.includes("diff")) return PATCH;
   return "";
 }
 
@@ -78,14 +79,14 @@ export async function invoke<T = any>(command: string, args: any = {}): Promise<
       case "env_info": return { os: "macos", arch: "aarch64", home: HOME, scratch: `${HOME}/chat`, bins: ["claude", "codex", "gemini", "agy", "opencode", "ollama", "qwen", "git"] };
       case "store_read": if (args.name in store) return store[args.name]; throw "not there";
       case "store_write": store[args.name] = args.text; return;
-      case "app_version": return "0.4.2";
+      case "app_version": return "1.0.0";
       case "proc_capture":
         if (args.bin === "git") return git(args.args);
         if (args.bin === "codex") return args.args[0] === "debug" ? JSON.stringify({ models: [{ slug: "gpt-5.2-codex", display_name: "GPT-5.2 Codex" }, { slug: "gpt-5.2", display_name: "GPT-5.2" }] }) : "Logged in";
         if (args.bin === "opencode") return "opencode/qwen3-coder\n";
         if (args.bin === "agy") return "";
         return '{"loggedIn":true}';
-      case "http_get": return args.url.includes("11434") ? JSON.stringify({ models: [{ name: "gemma4:e4b" }, { name: "qwen3-coder:30b" }] }) : "{}";
+      case "http_get": return args.url.includes("11434") ? JSON.stringify({ models: [{ name: "gemma4:e4b", size: 9600000000 }, { name: "qwen3-coder:30b", size: 18600000000 }] }) : "{}";
       case "shell_start":
         setTimeout(() => { emit("proc", { id: args.id, kind: "out", data: reply(args.command) }); emit("proc", { id: args.id, kind: "exit", data: "0" }); }, 500);
         return;
@@ -110,6 +111,8 @@ export async function invoke<T = any>(command: string, args: any = {}): Promise<
       case "fs_list": return list(args.path);
       case "fs_read": if (args.path in files) return files[args.path]; throw "not there";
       case "agent_list": return relative(args.root);
+      case "agent_read": if (`${args.root}/${args.path}` in files) return files[`${args.root}/${args.path}`]; throw "not there";
+      case "agent_write": files[`${args.root}/${args.path}`] = args.content; return "written";
       case "gh_list": return "[]";
       case "gh_mine": return args.kind === "pr"
         ? [{ number: 42, title: "Show opening hours on the order page", url: "https://example.com/pr/42", updatedAt: new Date().toISOString(), author: { login: "you" }, repository: { nameWithOwner: "you/bakery-site" } }]
@@ -125,7 +128,7 @@ export async function invoke<T = any>(command: string, args: any = {}): Promise<
       case "save_image": return "/tmp/picture.png";
       case "browser_open": throw "The in-app browser is part of the downloaded app; a web page cannot hold one.";
       case "news": throw "the demo uses the letters it came with";
-      case "memory_append": case "chat_log": case "notify": case "proc_stdin": case "pty_resize": case "pty_close":
+      case "memory_append": case "chat_log": case "notify": case "proc_stdin": case "proc_eof": case "pty_resize": case "pty_close":
       case "browser_bounds": case "browser_nav": case "browser_close": return;
       default: throw NOTE;
     }

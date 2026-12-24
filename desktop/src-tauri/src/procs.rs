@@ -6,7 +6,7 @@ use tokio::{io::{AsyncReadExt, AsyncWriteExt}, process::Command, sync::mpsc};
 /// The only programs the interface may start through proc_start / proc_capture.
 const ALLOWED: &[&str] = &["claude", "codex", "gemini", "agy", "opencode", "qwen", "ollama", "lms", "git"];
 
-enum Ctl { Input(String), Kill }
+enum Ctl { Input(String), Eof, Kill }
 
 #[derive(Default)]
 pub struct Procs(Mutex<HashMap<String, mpsc::UnboundedSender<Ctl>>>, Mutex<std::collections::HashSet<u32>>);
@@ -127,6 +127,7 @@ fn launch(app: AppHandle, id: String, mut cmd: Command, stdin: Option<String>, k
                 s = child.wait() => break s,
                 msg = rx.recv() => match msg {
                     Some(Ctl::Input(t)) => { if let Some(w) = input.as_mut() { let _ = w.write_all(t.as_bytes()).await; } }
+                    Some(Ctl::Eof) => input = None,
                     _ => { kill_tree(pid); break child.wait().await; }
                 }
             }
@@ -173,7 +174,9 @@ pub async fn proc_start(app: AppHandle, id: String, bin: String, args: Vec<Strin
             c.env("OPENAI_API_KEY", "ollama").env("OPENAI_BASE_URL", "http://127.0.0.1:11434/v1");
         }
     }
-    launch(app, id, c, Some(stdin), false, true)
+    // Claude Code asks for permission over its own input, so that stays open until it is done
+    let asks = bin == "claude" && c.as_std().get_args().any(|a| a == "--permission-prompt-tool");
+    launch(app, id, c, Some(stdin), asks, true)
 }
 
 #[tauri::command]
@@ -210,6 +213,11 @@ pub async fn shell_start(app: AppHandle, id: String, command: String, cwd: Strin
 #[tauri::command]
 pub fn proc_stdin(state: State<Procs>, id: String, data: String) {
     if let Some(tx) = state.0.lock().unwrap().get(&id) { let _ = tx.send(Ctl::Input(data)); }
+}
+
+#[tauri::command]
+pub fn proc_eof(state: State<Procs>, id: String) {
+    if let Some(tx) = state.0.lock().unwrap().get(&id) { let _ = tx.send(Ctl::Eof); }
 }
 
 #[tauri::command]

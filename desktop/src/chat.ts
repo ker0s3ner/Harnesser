@@ -1,10 +1,14 @@
 // A chat: transcript and composer. Used by the main column and by side chats.
+import { ask, drawApproval, granted, withdraw } from "./approvals";
 import { pickFolder } from "./projects";
 import { invoke, onProc, uid } from "./api";
 import { I } from "./icons";
 import { esc, render } from "./md";
 import { contexts, Item, menuAt } from "./menu";
-import { chart } from "./chart";
+import { decorate, Actions } from "./blocks";
+import { finder, lightbox, minimap } from "./find";
+import { pieces, widget } from "./widget";
+import { group, working } from "./worklog";
 import { dictate } from "./voice";
 import { chipCards, chips } from "./chips";
 import { attach, blocked, command, expand, paint, prepare } from "./mention";
@@ -55,6 +59,9 @@ const GUIDE = [
   "At most 4 series and one shared y axis. Always name both axes. Use log for values spanning many orders of magnitude, trend for a fitted line, and label only a few notable points.",
   "When you use facts from the web, cite each one right after its sentence as a Markdown link [Site name](https://...), using only addresses you actually opened or found.",
   "A command that takes minutes is fine: run it in the foreground with a long timeout and wait for it. Anything left in the background stops when your reply ends.",
+  "To show a website or an .html file, run `open <address or file>`: it opens in Harnesser's own browser. Never start another browser.",
+  "Diagrams: a ```mermaid block is drawn as one.",
+  "When something is clearer to use than to read (a calculator, a simulation, an interactive picture), write a ```widget block: one self-contained HTML fragment with its own <style> and <script>. It runs in place, with no network and no outside files; keep it under 600px tall and use the colours var(--text), var(--dim), var(--card), var(--line2), var(--accent).",
   "To illustrate, you may embed ![description](https://upload.wikimedia.org/...) images, only with addresses you actually found.",
 ].join("\n");
 
@@ -64,25 +71,63 @@ export function ago(at?: number): string {
   return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(at).toLocaleDateString();
 }
 
+type Part = { key: string; sig: string; build(): HTMLElement; parts?: Part[]; after?(el: HTMLElement): void };
+
+const node = (html: string) => {
+  const t = document.createElement("template");
+  t.innerHTML = html.trim();
+  return t.content.firstElementChild as HTMLElement;
+};
+
+const made = new WeakMap<Element, { key: string; sig: string }>();
+/** Brings an element's children in line with `parts`, touching only what changed. */
+function sync(box: HTMLElement, parts: Part[]) {
+  const old = new Map<string, HTMLElement>();
+  for (const el of Array.from(box.children) as HTMLElement[]) {
+    const was = made.get(el);
+    if (was) old.set(was.key, el);
+  }
+  const keep = new Set(parts.map((p) => p.key));
+  // gone ones leave first, so what stays never has to move (moving a frame reloads it)
+  old.forEach((el, key) => { if (!keep.has(key)) el.remove(); });
+  parts.forEach((p, at) => {
+    let el = old.get(p.key);
+    if (!el || made.get(el)!.sig !== p.sig) {
+      const fresh = p.build();
+      el?.replaceWith(fresh);
+      el = fresh;
+      made.set(el, { key: p.key, sig: p.sig });
+    }
+    if (box.children[at] !== el) box.insertBefore(el, box.children[at] ?? null);
+    if (p.parts) sync(el, p.parts);
+    p.after?.(el);
+  });
+}
+
 export class ChatView {
+  opened = new Set<string>(); // rows, folds and long messages the reader has unfolded
+  column = document.createElement("div"); tick = 0; search!: ReturnType<typeof finder>;
   log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; queued = false; stuck = true; landed = false; branch = ""; shown = -1;
   el = document.createElement("div");
 
   constructor(public chat: Chat) {
     this.el.className = "chat";
-    this.el.innerHTML = `<div class="log"></div>
+    this.el.innerHTML = `<div class="stage"><div class="log"></div><nav class="minimap" hidden></nav></div>
       <div class="hero"><div class="mark"><img src="${asset("mark.png")}" alt=""></div><h1></h1>${giftsHtml()}</div>
-      <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="queue" hidden></div><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
+      <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="queue" hidden></div><div class="approval" hidden></div><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
         <div class="typing"><div class="mirror" aria-hidden="true"></div><textarea rows="1"></textarea></div><div class="warn" hidden></div>
         <div class="row status">
           <button class="icon" data-a="attach" title="Add images, or turn memory off">${I.plus}</button>
           <button data-a="folder" class="folder"></button><button data-a="branch" class="branch" hidden></button>
           <button data-a="yolo" class="yolo"></button><span class="grow"></span>
+          <span class="context" hidden></span>
           <button data-a="memory" class="nomemory" title="This chat neither reads nor adds to memory" hidden>Memory off</button><button class="meter" data-a="limits"></button><button data-a="model" class="model"></button>
           <button class="icon mic" data-a="mic" title="Dictate (⌘⇧D)">${I.mic}</button><button class="send" data-a="send" title="Send"></button>
         </div></div></div>
       <input type="file" accept="image/*" multiple hidden />`;
     this.log = this.el.querySelector(".log")!;
+    this.column.className = "column";
+    this.search = finder(this.log);
     this.input = this.el.querySelector("textarea")!;
     const picker = this.el.querySelector<HTMLInputElement>("input[type=file]")!;
     this.log.addEventListener("scroll", () => { this.stuck = this.below() < 80; this.jump(); }, { passive: true });
@@ -144,6 +189,16 @@ export class ChatView {
     this.el.querySelector(".hero")!.addEventListener("click", controls);
     this.log.addEventListener("click", (e) => {
       const t = e.target as HTMLElement;
+      // our own open state: what is inside a row is only built once it is opened
+      const unfold = t.closest<HTMLElement>(".step[data-k] > summary, button[data-k]");
+      if (unfold) {
+        e.preventDefault();
+        const key = (unfold.dataset.k ?? unfold.parentElement!.dataset.k)!;
+        this.opened.delete(key) || this.opened.add(key);
+        return this.draw(false);
+      }
+      const picture = t.closest<HTMLImageElement>(".msg img");
+      if (picture && !picture.closest("a")) return lightbox(picture.src, picture.alt);
       if (t.closest('[data-m="memory"]')) return ui.prefs("memory");
       const held = t.closest<HTMLElement>("button.held");
       if (held) {
@@ -168,10 +223,13 @@ export class ChatView {
       }
       const link = t.closest("a");
       if (link) { e.preventDefault(); if (/^https?:/.test(link.href)) ui.browser(link.href); return; }
-      const pre = t.closest(".code")?.querySelector("code");
       const act = t.closest<HTMLElement>("[data-m]")?.dataset.m;
-      if (act === "copy-code" && pre) { navigator.clipboard.writeText(pre.textContent ?? ""); t.textContent = "Copied"; }
-      if (act === "preview" && pre) ui.preview(pre.textContent ?? "");
+      if (act === "quote") {
+        const line = this.said(t).trim().split("\n").filter(Boolean)[0]?.slice(0, 160) ?? "";
+        this.input.value = `> ${line}\n\n${this.input.value}`;
+        this.fit();
+        this.focus();
+      }
       const msg = this.chat.messages[+(t.closest<HTMLElement>("[data-n]")?.dataset.n ?? -1)];
       if (act === "copy" && msg) navigator.clipboard.writeText(this.said(t));
       if (act === "diffs") {
@@ -189,7 +247,7 @@ export class ChatView {
     this.files = drafts.get(chat.id) ?? [];
     hoverCards(this.log, (url) => ui.browser(url));
     chipCards(this.log);
-    void prepare(chat.cwd).then(() => this.draw());
+    void prepare(chat.cwd).then(() => { this.column.replaceChildren(); this.draw(); });
     views.add(this);
     this.draw();
     this.refreshBranch();
@@ -206,7 +264,7 @@ export class ChatView {
 
   fill(box: HTMLDetailsElement) { fillDiff(box, this.chat.messages[+box.dataset.turn!]?.changes?.[+box.dataset.file!]); }
 
-  destroy() { views.delete(this); this.el.remove(); }
+  destroy() { views.delete(this); clearInterval(this.tick); this.el.remove(); }
   focus() { this.input.focus(); }
 
   below() { return this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight; }
@@ -337,54 +395,131 @@ export class ChatView {
     this.status();
   }
 
-  html(): string {
-    const all = this.chat.messages, out: string[] = [];
+  /** The transcript as keyed pieces. A piece that has not changed keeps its element, frames and all. */
+  parts(): Part[] {
+    const all = this.chat.messages, out: Part[] = [];
     const groups = new Map(replies(all).map(([from, to]) => [from, to]));
     let asked: Msg | undefined; // the message the next reply answers
     for (let n = 0; n < all.length; n++) {
       const m = all[n];
       if (m.role === "user") {
         asked = m;
-        out.push(`<div class="msg user" data-n="${n}">${(m.images ?? []).map((u) => `<img src="${esc(u)}">`).join("")}<div>${esc(m.text)}</div></div>`);
+        out.push(this.sent(m, n));
       } else if (m.role === "shell") {
         asked = undefined;
-        out.push(`<pre class="msg shell" data-n="${n}">${esc(m.text)}</pre>`);
+        out.push({ key: `m${n}`, sig: m.text, build: () => node(`<pre class="msg shell" data-n="${n}">${esc(m.text)}</pre>`) });
       } else {
         const to = groups.get(n)!;
         out.push(this.reply(n, to, asked));
         n = to;
       }
     }
-    return out.join("");
+    return out;
   }
 
-  private reply(from: number, to: number, asked?: Msg): string {
-    const list = this.chat.messages.slice(from, to + 1);
-    const note = (m: Msg) => m.text === "Memory updated" ? `<button class="msg memnote" data-m="memory">${I.memory}Memory updated</button>` : `<div class="msg note">${esc(m.text)}</div>`;
-    const spoken = list.filter((m) => m.role === "assistant"), tools = list.filter((m) => m.role === "tool").map((m) => m.text);
-    if (!spoken.length && !tools.length) return list.map((m, i) => (m.role === "note" ? note(m) : `<div class="msg ${m.role}" data-n="${from + i}">${esc(m.text)}</div>`)).join("");
+  private sent(m: Msg, n: number): Part {
+    const long = m.text.length > 700 || m.text.split("\n").length > 12, open = this.opened.has(`u${n}`);
+    return { key: `m${n}`, sig: `${m.text}|${m.images?.length ?? 0}|${open}`, build: () => {
+      const el = node(`<div class="msg user${long && !open ? " clamped" : ""}" data-n="${n}">${(m.images ?? []).map((u) => `<img src="${esc(u)}">`).join("")}<div>${esc(m.text)}</div>${long ? `<button class="more" data-k="u${n}">${open ? "Show less" : "Show more"}</button>` : ""}</div>`);
+      const text = el.querySelector<HTMLElement>(":scope > div")!;
+      if (/(^|\s)[@$]|^\//.test(m.text)) text.innerHTML = paint(m.text, true);
+      chips(text);
+      return el;
+    } };
+  }
+
+  private reply(from: number, to: number, asked?: Msg): Part {
+    const list = this.chat.messages.slice(from, to + 1).map((m, i): [Msg, number] => [m, from + i]);
     const live = running.has(this.chat.id) && to === this.chat.messages.length - 1;
-    const changed = asked?.changes ?? [];
-    const did = summary(tools, changed.length);
-    const took = asked?.took ? `Worked for ${lasted(asked.took)}` : live ? "Working" : "";
-    const head = state.settings.showTools && tools.length
-      ? `<details class="work"><summary><span>${esc([took, did].filter(Boolean).join(" · "))}</span></summary>${tools.map((t) => `<div>${esc(t)}</div>`).join("")}</details>`
-      : took && !live ? `<div class="work">${esc(took)}</div>` : "";
-    // notes and errors stay where they happened; everything said reads as one message
-    const body: string[] = [], text: string[] = [];
-    const flush = () => { if (text.length) body.push(render(text.join("\n\n"))); text.length = 0; };
-    for (const m of list) {
-      if (m.role === "assistant") text.push(m.text);
-      else if (m.role === "error") { flush(); body.push(`<div class="msg error">${esc(m.text)}</div>`); }
-      else if (m.role === "note") { flush(); body.push(note(m)); }
+    const note = (m: Msg, n: number): Part => ({ key: `m${n}`, sig: m.text, build: () => node(m.text === "Memory updated" ? `<button class="msg memnote" data-m="memory">${I.memory}Memory updated</button>`
+      : `<div class="msg ${m.role}" data-n="${n}">${esc(m.text)}</div>`) });
+    // steps run together; what is said and what went wrong stay where they happened
+    type Segment = { work?: [Msg, number][]; text?: [Msg, number][]; other?: [Msg, number] };
+    const segments: Segment[] = [];
+    for (const [m, n] of list) {
+      const last = segments[segments.length - 1];
+      const kind = m.role === "tool" || m.role === "thought" ? "work" : m.role === "assistant" ? "text" : "other";
+      if (kind === "other") segments.push({ other: [m, n] });
+      else if (last?.[kind]) last[kind]!.push([m, n]);
+      else segments.push({ [kind]: [[m, n]] });
     }
-    flush();
+    const spoken = list.filter(([m]) => m.role === "assistant");
+    if (!spoken.length && !segments.some((s) => s.work)) return { key: `r${from}`, sig: list.map(([m]) => m.text).join("\n"), build: () => {
+      const el = node("<div></div>");
+      el.append(...list.map(([m, n]) => note(m, n).build()));
+      return el;
+    } };
+
+    const show = state.settings.showTools, changed = asked?.changes ?? [];
+    const lastWork = segments.reduce((at, s, i) => (s.work ? i : at), -1);
+    const answered = segments.some((s, i) => i > lastWork && s.text);
+    // a finished reply folds its working-out away under one line, leaving the answer
+    const foldable = !live && lastWork >= 0, unfolded = this.opened.has(`f${from}`);
+    const parts: Part[] = [];
+    if (foldable) {
+      const did = summary(list.filter(([m]) => m.role === "tool").map(([m]) => m.text), changed.length);
+      const took = asked?.took ? `Worked for ${lasted(asked.took)}` : "";
+      const label = [took, did].filter(Boolean).join(" · ") || "Thought it through";
+      parts.push({ key: "fold", sig: `${label}|${unfolded}|${show}`, build: () => node(show
+        ? `<button class="work${unfolded ? " open" : ""}" data-k="f${from}"><span>${esc(label)}</span>${I.chevron}</button>`
+        : `<div class="work">${esc(label)}</div>`) });
+    }
+    segments.forEach((s, i) => {
+      if (s.other) return void parts.push(note(...s.other));
+      if (s.work) {
+        if (!show || (foldable && !unfolded)) return;
+        const current = live && i === segments.length - 1, head = s.work[0][1];
+        const sig = s.work.map(([m, n]) => `${n}:${m.text.length}:${m.done}:${this.opened.has(`s${n}`)}`).join() + `|${current}|${this.opened.has(`g${head}`)}`;
+        return void parts.push({ key: `w${head}`, sig, build: () => node(`<div class="steps">${group(s.work!, this.opened, current)}</div>`) });
+      }
+      const said = pieces(s.text!.map(([m]) => m.text).join("\n\n"));
+      // what was said along the way folds too, but a widget is part of the answer wherever it came
+      if (show && foldable && !unfolded && answered && i < lastWork && said.length === 1) return;
+      said.forEach((piece, j) => {
+        if (!piece.body.trim()) return;
+        parts.push({ key: `t${s.text![0][1]}.${j}`, sig: piece.body, build: () => (piece.widget ? widget(piece.body, ui.preview) : this.prose(piece.body)) });
+      });
+    });
+
     const last = spoken[spoken.length - 1];
-    const who = last ? [last.provider && fullName(last.provider, last.model ?? ""), ago(last.at)].filter(Boolean).join(" · ") : "";
-    const at = last ? this.chat.messages.indexOf(last) : from;
-    const card = changed.length && !live ? changesCard(changed, this.chat.messages.indexOf(asked!)) : "";
-    return `<div class="msg ai" data-n="${at}" data-from="${from}" data-to="${to}">${head}${body.join("")}${card}${spoken.length ? `<div class="actions"><button class="icon" data-m="copy" title="Copy">${I.copy}</button>
-      <button class="icon" data-m="retry" title="Retry">${I.retry}</button><span>${esc(who)}</span></div>` : ""}</div>`;
+    if (changed.length && !live) {
+      const turnAt = this.chat.messages.indexOf(asked!);
+      parts.push({ key: "changes", sig: `${turnAt}:${changed.length}`, build: () => node(changesCard(changed, turnAt)) });
+    }
+    const who = last ? [last[0].provider && fullName(last[0].provider, last[0].model ?? ""), ago(last[0].at)].filter(Boolean).join(" · ") : "";
+    return {
+      key: `r${from}`, sig: "", parts,
+      build: () => node(`<div class="msg ai"></div>`),
+      after: (el) => {
+        Object.assign(el.dataset, { n: String(last ? last[1] : from), from: String(from), to: String(to) });
+        this.footer(el, who, !live && !!spoken.length);
+      },
+    };
+  }
+
+  /** One stretch of the assistant's words. */
+  private prose(text: string): HTMLElement {
+    const el = node(`<div class="prose">${render(text)}</div>`);
+    const actions: Actions = { preview: ui.preview, run: this.chat.kind === "code" ? (command) => ui.terminal(this.chat.cwd, command) : undefined };
+    decorate(el, actions);
+    chips(el);
+    const list = cite(el);
+    if (list.length) el.dataset.sources = JSON.stringify(list);
+    return el;
+  }
+
+  /** Copy, quote, retry, the reply's sources and who wrote it: rebuilt only when one of those changes. */
+  private footer(el: HTMLElement, who: string, show: boolean) {
+    const found = new Map<string, Source>();
+    el.querySelectorAll<HTMLElement>(":scope > .prose[data-sources]").forEach((p) => (JSON.parse(p.dataset.sources!) as Source[]).forEach((s) => found.set(s.url, s)));
+    let bar = el.querySelector<HTMLElement>(":scope > .actions");
+    if (!show) return void bar?.remove();
+    bar ??= node('<div class="actions"></div>');
+    if (bar !== el.lastElementChild) el.append(bar);
+    const n = found.size;
+    put(bar, `<button class="icon" data-m="copy" title="Copy">${I.copy}</button><button class="icon" data-m="quote" title="Reply to this">${I.back}</button>
+      <button class="icon" data-m="retry" title="Retry">${I.retry}</button>${n ? `<button class="sourcesbtn" data-m="sources" data-list="${esc(JSON.stringify([...found.values()]))}">${n} source${n === 1 ? "" : "s"}</button>` : ""}<span>${esc(who)}</span>`);
+    bar.classList.toggle("cited", !!n);
   }
 
   /** Everything said in the reply that holds this element. */
@@ -394,60 +529,37 @@ export class ChatView {
     return this.chat.messages.slice(+block.dataset.from!, +block.dataset.to! + 1).filter((m) => m.role === "assistant").map((m) => m.text).join("\n\n");
   }
 
-  draw() {
-    const stick = this.landed && this.below() < 80, at = this.log.scrollTop;
-    const open = Array.from(this.log.querySelectorAll("details"), (d) => d.open);
+  draw(follow = true) {
+    const stick = follow && this.landed && this.below() < 80, at = this.log.scrollTop;
     this.el.classList.toggle("fresh", !this.chat.messages.length);
-    const had = this.shown, now = this.chat.messages.length;
+    const had = this.shown, now = this.chat.messages.length, run = running.get(this.chat.id);
     this.shown = now;
-    this.log.innerHTML = this.chat.messages.length
-      ? `<div class="column">${this.html()}${running.has(this.chat.id) ? `<div class="thinking">${buddy(this.chat.provider)}<span>${esc(running.get(this.chat.id)!.phase ?? "Working")}…</span></div>` : ""}</div>` : "";
-    this.log.querySelectorAll("details").forEach((d, i) => { d.open = !!open[i]; if (d.matches(".file")) this.fill(d); });
-    this.log.querySelectorAll("pre > code.language-chart").forEach((code) => {
-      const drawn = chart(code.textContent ?? "");
-      if (drawn) code.parentElement!.replaceWith(drawn);
-    });
-    this.log.querySelectorAll<HTMLImageElement>(".msg.ai img").forEach((img) => {
-      if (!img.dataset.src) return void img.addEventListener("error", () => img.remove()); // models sometimes invent addresses
-      const b = document.createElement("button");
-      b.className = "held";
-      b.dataset.src = img.dataset.src;
-      b.dataset.alt = img.alt;
-      b.textContent = `Show picture from ${new URL(img.dataset.src).hostname}`;
-      img.replaceWith(b);
-    });
-    this.log.querySelectorAll<HTMLElement>(".msg.user > div").forEach((d) => { if (/(^|\s)[@$]|^\//.test(d.textContent!)) d.innerHTML = paint(d.textContent!, true); });
-    this.log.querySelectorAll<HTMLElement>(".msg.ai, .msg.user > div").forEach(chips);
-    this.log.querySelectorAll<HTMLElement>(".msg.ai").forEach((msg) => {
-      const list = cite(msg);
-      if (!list.length) return;
-      const b = document.createElement("button");
-      b.className = "sourcesbtn";
-      b.dataset.m = "sources";
-      b.dataset.list = JSON.stringify(list);
-      b.textContent = `${list.length} source${list.length === 1 ? "" : "s"}`;
-      msg.querySelector(".actions span")!.before(b);
-      msg.querySelector(".actions")!.classList.add("cited");
-    });
-    this.log.querySelectorAll("pre:not(.shell)").forEach((pre) => {
-      const wrap = document.createElement("div");
-      wrap.className = "code";
-      const lang = /language-(\w+)/.exec(pre.querySelector("code")?.className ?? "")?.[1] ?? "";
-      wrap.innerHTML = `<div class="codebar"><span>${esc(lang)}</span>${/^(html|svg)$/.test(lang) ? '<button data-m="preview">Preview</button>' : ""}<button data-m="copy-code">Copy</button></div>`;
-      pre.replaceWith(wrap);
-      wrap.appendChild(pre);
-    });
-    if (had >= 0 && now > had) this.log.querySelectorAll<HTMLElement>("[data-n]").forEach((m) => { if (+m.dataset.n! >= had) m.classList.add("arrive"); });
-    // a picture that opens a list item stands in for the bullet
-    this.log.querySelectorAll(".msg.ai li").forEach((li) => {
-      const first = li.querySelector(":scope > img:first-child, :scope > p:first-child > img:first-child");
-      if (first && !first.previousSibling?.textContent?.trim()) li.classList.add("pictured");
-    });
+    if (!now) this.log.replaceChildren();
+    else {
+      if (this.column.parentElement !== this.log) this.log.replaceChildren(this.column);
+      const parts = this.parts();
+      if (run) parts.push({ key: "busy", sig: this.chat.provider, build: () => node(`<div class="thinking">${buddy(this.chat.provider)}<span></span><time></time></div>`) });
+      sync(this.column, parts);
+      this.clock();
+      if (had >= 0 && now > had) this.column.querySelectorAll<HTMLElement>(":scope > [data-n]").forEach((m) => { if (+m.dataset.n! >= had) m.classList.add("arrive"); });
+    }
+    // the running time counts up between events too
+    if (run && !this.tick) this.tick = window.setInterval(() => this.clock(), 1000);
+    if (!run) { clearInterval(this.tick); this.tick = 0; }
+    minimap(this.log, this.el.querySelector<HTMLElement>(".minimap")!);
     this.tasks();
     this.queue();
+    drawApproval(this.el.querySelector<HTMLElement>(".approval")!, this.chat);
     if (!this.landed) this.land(); else this.log.scrollTop = stick ? this.log.scrollHeight : at;
     this.jump();
     this.status();
+  }
+
+  clock() {
+    const run = running.get(this.chat.id), box = this.column.querySelector(".thinking");
+    if (!run || !box) return;
+    box.querySelector("span")!.textContent = `${run.phase ?? "Working"}…`;
+    box.querySelector("time")!.textContent = working(run.since);
   }
 
   /** Redraw at most once a frame while text streams in. */
@@ -496,6 +608,14 @@ export class ChatView {
       meter.push(`<span title="${label}: ${Math.round((1 - used) * 100)}% left — click for limits and resets">${label}<b><u style="width:${(1 - used) * 100}%"></u></b></span>`);
     }
     put(q(".meter"), meter.join(""));
+    const { used, size } = c.context ?? {}, ring = q(".context");
+    ring.hidden = !used || !size;
+    if (used && size) {
+      const full = Math.min(1, used / size);
+      ring.style.setProperty("--full", String(full));
+      ring.classList.toggle("high", full > 0.8);
+      ring.title = `Context: ${Math.round(full * 100)}% used (${Math.round(used / 1000)}k of ${Math.round(size / 1000)}k tokens)`;
+    }
   }
 
   async send() {
@@ -549,6 +669,7 @@ function sendNow(chat: Chat, index: number) {
 const changed = (chat: Chat) => views.forEach((v) => v.chat.id === chat.id && v.later());
 
 function finish(chat: Chat) {
+  dispatchEvent(new Event("reply-done"));
   running.delete(chat.id);
   chat.updated = Date.now();
   chat.settled = undefined;
@@ -623,11 +744,15 @@ function announce(chat: Chat, what: string) {
   setTimeout(() => note.remove(), 6000);
 }
 
+/** Puts a question in the chat, and says so if you are looking elsewhere. */
+function approve(chat: Chat, request: { tool: string; detail: string; why?: string; rules: string[] }): Promise<boolean> {
+  if (request.rules.length && request.rules.every((r) => granted(chat).includes(r))) return Promise.resolve(true);
+  announce(chat, "Waiting for you");
+  return ask(chat, { id: uid(), who: PROVIDERS[chat.provider].label, ...request }, () => changed(chat));
+}
+
 const hostFor = (chat: Chat): Host => ({
-  confirm: (title, detail) => {
-    if (!document.hasFocus() && state.settings.notify) invoke("notify", { title: "Waiting for you", body: chat.title });
-    return confirmBox(title, `${chat.title}\n\n${detail}`, "Allow");
-  },
+  confirm: (tool, detail, rule) => approve(chat, { tool, detail, rules: rule ? [rule] : [] }),
   browser: (url) => ui.agentBrowser(url),
 });
 
@@ -640,6 +765,7 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
     return false;
   }
   const first = !chat.messages.some((m) => m.role === "assistant");
+  chat.context = undefined;
   if (chat.title === "New chat") chat.title = quickTitle(prompt);
   const at = chat.messages.length;
   // a finished list belongs to the last request
@@ -647,7 +773,7 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
   chat.messages.push({ role: "user", text: prompt, images: images.map((i) => `data:${i.mime};base64,${i.data}`) });
   chat.settled = undefined;
   let stopped = false, stop = () => {};
-  const run: Running = { label: chat.title, since: Date.now(), phase: "Thinking", stop: () => { stopped = true; stop(); } };
+  const run: Running = { label: chat.title, since: Date.now(), phase: "Thinking", stop: () => { stopped = true; withdraw(chat.id); stop(); } };
   running.set(chat.id, run);
   changed(chat);
   ui.refresh();
@@ -686,7 +812,21 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
           if (!reply) chat.messages.push((reply = { role: "assistant", text: "", provider: key, model: chat.model, at: Date.now() }));
           reply.text += e.text;
           answer += e.text;
-        } else if (e.kind === "tool") { run.phase = /search|fetch/i.test(e.text.split(":")[0]) ? "Searching the web" : `Running ${e.text.split(":")[0]}`; reply = null; chat.messages.push({ role: "tool", text: e.text }); }
+        } else if (e.kind === "tool") {
+          run.phase = /search|fetch/i.test(e.text.split(":")[0]) ? "Searching the web" : "Working";
+          reply = null;
+          chat.messages.push({ role: "tool", text: e.text, call: e.id, detail: e.detail, diff: e.diff });
+        } else if (e.kind === "result") {
+          // ids can repeat from one reply to the next, so only this one's are looked at
+          const call = chat.messages.slice(at).reverse().find((m) => m.call === e.id && !m.done);
+          if (call) Object.assign(call, { done: true, output: e.output || undefined, failed: e.failed || undefined });
+        } else if (e.kind === "thought") {
+          run.phase = "Thinking";
+          reply = null;
+          const last = chat.messages[chat.messages.length - 1];
+          if (last.role === "thought") last.text = (last.text + e.text).slice(-12_000);
+          else chat.messages.push({ role: "thought", text: e.text });
+        } else if (e.kind === "context") chat.context = { ...chat.context, ...(e.used ? { used: e.used } : {}), ...(e.size ? { size: e.size } : {}) };
         else if (e.kind === "todos") { chat.todos = e.todos; reply = null; }
         else if (e.kind === "limits") Object.assign(state.limits, e.windows);
         else if (e.kind === "usage") { chat.tokens = e.input + e.output; chat.cost = (chat.cost ?? 0) + (e.cost ?? 0); }
@@ -709,9 +849,11 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
       reply = null;
       const proc = provider.run({ prompt: send, model, effort: chat.effort, session, cwd: chat.cwd, yolo: chat.kind === "code" && state.settings.yolo, guide: GUIDE,
                                   memory, images, urls: state.settings, fast: state.settings.fast, context: state.settings.localContext,
-                                  host: chat.kind === "code" ? hostFor(chat) : undefined }, emit);
+                                  host: chat.kind === "code" ? hostFor(chat) : undefined,
+                                  allowed: granted(chat), ask: (r) => approve(chat, r) }, emit);
       stop = proc.stop;
       await proc.done;
+      withdraw(chat.id);
       if (key === "codex") await refreshCodex();
       state.recent = [[key, chat.model] as [string, string], ...state.recent.filter(([p, m]) => p !== key || m !== chat.model)].slice(0, 6);
       if (limit && !stopped) {

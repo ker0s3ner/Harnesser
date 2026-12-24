@@ -248,7 +248,7 @@ class SettingsScreen(ModalScreen):
                  Input(str(st["temperature"]), id="temperature", classes="dlg-input num")),
             _row("Ollama address", "", Input(st["ollama_url"], id="ollama_url", classes="dlg-input")),
             _row("LM Studio address", "", Input(st["lmstudio_url"], id="lmstudio_url", classes="dlg-input")),
-            _row("llama-server address", "Empty: aiterm starts one for the model you pick.",
+            _row("llama-server address", "Empty: Harnesser starts one for the model you pick.",
                  Input(st["llamacpp_url"], placeholder="(automatic)", id="llamacpp_url", classes="dlg-input")),
             id="pg-models", classes="spage")
         # -- editor & shell
@@ -280,7 +280,7 @@ class SettingsScreen(ModalScreen):
         # -- about
         yield VerticalScroll(
             Static("ABOUT", classes="sh"),
-            Static(self.info.get("about", "aiterm"), classes="keys"),
+            Static(self.info.get("about", "Harnesser"), classes="keys"),
             id="pg-about", classes="spage")
 
     def on_mount(self) -> None:

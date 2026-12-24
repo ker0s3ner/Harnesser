@@ -13,6 +13,13 @@ DOMPurify.addHook("afterSanitizeAttributes", (el) => {
   else if (/^https:\/\//i.test(src)) el.setAttribute("data-src", src);
 });
 
+// a fence may name its file after the language: ```ts src/app.ts
+marked.use({ renderer: { code({ text, lang }) {
+  const [language = "", ...rest] = (lang ?? "").trim().split(/\s+/);
+  const title = rest.join(" ").replace(/^title=/, "").replace(/^["']|["']$/g, "");
+  return `<pre${title ? ` data-title="${esc(title)}"` : ""}><code${language ? ` class="language-${esc(language)}"` : ""}>${esc(text)}\n</code></pre>`;
+} } });
+
 /** Markdown + LaTeX -> sanitized HTML. Model output is untrusted, so everything goes through DOMPurify. */
 export function render(src: string): string {
   const math: string[] = [];
