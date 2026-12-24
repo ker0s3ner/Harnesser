@@ -50,7 +50,8 @@ const cost = (r: Row) => sum(parts(r), (x) => x);
 const value = (r: Row) => (view.tab === "cost" ? cost(r) : tokensOf(r));
 const show = (n: number) => (view.tab === "cost" ? money(n) : short(n));
 
-export async function usagePage() {
+export async function usagePage(tab?: typeof view.tab) {
+  if (tab) view.tab = tab;
   const d = dialog(`<header class="bar"></header><div class="body"><p class="none">Reading your logs…</p></div>`, "full");
   const head = d.el.querySelector<HTMLElement>(".bar")!, body = d.el.querySelector<HTMLElement>(".body")!;
   let loading = true;
@@ -58,7 +59,9 @@ export async function usagePage() {
   const load = async () => {
     loading = true;
     draw();
-    const [found, prices] = await Promise.all([invoke<Row[]>("usage_scan").catch(() => []), invoke<string>("usage_prices").catch(() => "{}"), refreshUsage()]);
+    // limits come in on their own: the logs can take longer to read
+    void refreshUsage(true).then(() => { if (view.tab === "limits") draw(); });
+    const [found, prices] = await Promise.all([invoke<Row[]>("usage_scan").catch(() => []), invoke<string>("usage_prices").catch(() => "{}")]);
     rows = found ?? [];
     try { table = JSON.parse(prices || "{}"); } catch { table = {}; }
     loading = false;
@@ -72,15 +75,20 @@ export async function usagePage() {
       ${view.tab === "limits" ? "" : `<div class="seg">${RANGES.map(([v, l]) => `<button data-days="${v}" class="${view.days === v ? "on" : ""}">${l}</button>`).join("")}</div>`}
       <div class="seg">${["cost", "tokens", "limits"].map((t) => `<button data-tab="${t}" class="${view.tab === t ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}</div>
       <button class="icon" data-reload title="Read again">${I.retry}</button><button class="icon" data-close title="Close">${I.close}</button>`;
-    if (loading) { body.innerHTML = '<p class="none">Reading your logs…</p>'; return; }
     if (view.tab === "limits") return limits();
+    if (loading) { body.innerHTML = '<p class="none">Reading your logs…</p>'; return; }
     report();
   };
 
   const limits = () => {
     const now = Date.now() / 1000;
     const left = (s: number) => s >= 86_400 ? `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3600)}h` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-    body.innerHTML = `<div class="page">${installed().filter((p) => !p.local && !view.hidden.has(p.key)).map((p) => {
+    // everything that is running low, soonest back first
+    const coming = installed().filter((p) => !view.hidden.has(p.key)).flatMap((p) => windows(p.key).map((w) => ({ p, w })))
+      .filter(({ w }) => w.used > 0 && w.resets > now).sort((a, b) => a.w.resets - b.w.resets);
+    const when = (at: number) => new Date(at * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+    body.innerHTML = `<div class="page">${coming.length ? `<h3>Coming back</h3><div class="coming">${coming.map(({ p, w }) =>
+      `<div>${logo(p.key)}<span>${esc(p.label)} ${w.label === "session" ? "session" : "week"}</span><small>${Math.round((1 - w.used) * 100)}% left now</small><b>in ${left(w.resets - now)}</b><small>${when(w.resets)}</small></div>`).join("")}</div>` : ""}${installed().filter((p) => !p.local && !view.hidden.has(p.key)).map((p) => {
       const found = windows(p.key).map((w) => {
         const span = w.label === "session" ? 5 * 3600 : 7 * 86_400, reset = w.resets - now;
         // the white tick is where you would be if you spent the allowance evenly
@@ -89,7 +97,7 @@ export async function usagePage() {
         return `<div class="limit"><div><small>${w.label === "session" ? "Session" : "Weekly"}</small><b>${free}%</b> <small>left</small></div>
           <div class="gauge"><u style="width:${free}%;background:${p.color}"></u>${pace === null ? "" : `<i style="left:${pace}%" title="Even pace"></i>`}${reset > 0 ? `<em>↻ ${left(reset)}</em>` : ""}</div></div>`;
       }).join("");
-      const none = p.key === "claude" ? "Appears after Claude's next reply." : "This tool doesn't report its limits.";
+      const none = ["claude", "codex", "antigravity"].includes(p.key) ? "No answer yet. Press ↻ above, or check that you are signed in." : "This tool doesn't report its limits.";
       return `<h3>${logo(p.key)} ${esc(p.label)}</h3>${found || `<p class="none">${none}</p>`}${saved(p.key)}`;
     }).join("") || '<p class="none">No assistants with limits.</p>'}
       <h3>When a limit resets</h3>
@@ -99,7 +107,7 @@ export async function usagePage() {
 
   /** Resets you can spend. Codex can be asked; Claude's are used on its own website. */
   const saved = (key: string) => {
-    if (key === "claude") return `<div class="resets"><span>Claude resets are used on claude.ai, under Settings → Usage.</span><button data-claude>Open</button></div>`;
+    if (key === "claude") return `<div class="resets"><span>Claude only lets a reset be used on its own site: Settings → Usage. It opens here, beside your chat.</span><button data-claude>Use a Claude reset</button></div>`;
     if (key !== "codex") return "";
     if (!resets.count) return `<div class="resets"><span>No saved resets.</span></div>`;
     const expires = (at: number | null) => (at ? ` · expires in ${until(at)}` : "");

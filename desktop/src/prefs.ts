@@ -1,4 +1,5 @@
 // Preferences: tabs down the left, everything applies as you change it.
+import { showWhatsNew } from "./whatsnew";
 import { invoke } from "./api";
 import { redraw } from "./chat";
 import { I } from "./icons";
@@ -235,7 +236,7 @@ export function preferences(tab = "general") {
       field("Chats", `${state.chats.filter((c) => c.messages.length).length} saved. Shared folder: ~/.config/aiterm`, `<button id="export">Copy all as JSON</button>`) +
       field("Terminal version", "Bring over chats made in the terminal app.", `<button id="reimport">Import chats</button>`) +
       field("Delete all chats", "Memory and files on disk are kept.", `<button class="warn" id="wipe">Delete…</button>`);
-    if (name === "about") html += field("Harnesser", `Version ${esc(await invoke<string>("app_version").catch(() => ""))}`, `<button id="check">Check for updates</button>`) +
+    if (name === "about") html += field("Harnesser", `Version ${esc(await invoke<string>("app_version").catch(() => ""))}`, `<button id="whatsnew">What's new</button><button id="check">Check for updates</button>`) +
       field("Check automatically", "Looks on GitHub for a newer release.", toggle("autoUpdate")) + field("This computer", `${env.os} ${env.arch}`, "") +
       field("Found", installed().map((p) => p.label).join(", ") || "No assistants", "") + field("Home", shortPath(env.home), "");
     if (tab !== name) return;
@@ -336,6 +337,7 @@ export function preferences(tab = "general") {
       catch { el.insertAdjacentHTML("afterend", '<p class="none">That file could not be read as a picture.</p>'); }
     });
     on("[data-range]", "input", (el) => { (s as any)[el.dataset.range] = +el.value; changed(); });
+    on("#whatsnew", "click", () => showWhatsNew());
     on("#check", "click", async (el) => {
       el.textContent = "Checking…";
       el.textContent = await checkForUpdates().catch(() => "Couldn't check. Try again");

@@ -17,6 +17,7 @@ import { onboarding } from "./onboarding";
 import { githubPage } from "./pages";
 import { usagePage } from "./usageview";
 import { showUpdates, watchForUpdates } from "./updates";
+import { greetUpdate } from "./whatsnew";
 import { loadCatalog, modelPicker } from "./picker";
 import { refreshUsage } from "./usage";
 import { ACTIONS, applyLook, combo, comboOf, preferences, pretty } from "./prefs";
@@ -146,7 +147,8 @@ function shell() {
   $("#prefs").addEventListener("click", actions.prefs);
   $("#prs").addEventListener("click", () => githubPage("pr", current()));
   $("#issues").addEventListener("click", () => githubPage("issue", current()));
-  $("#usage").addEventListener("click", usagePage);
+  $("#usage").addEventListener("click", () => usagePage());
+  addEventListener("limits", () => usagePage("limits"));
   $("#tasks").addEventListener("click", boardPage);
   $("#updates").addEventListener("click", showUpdates);
   $("#hide").addEventListener("click", actions.sidebar);
@@ -209,7 +211,8 @@ async function boot() {
     if (activity.open && side.panel.open && !t.closest("#activity, #show-activity, .menu, .modal")) toggleActivity(false);
   }, true);
 
-  if (!state.settings.onboarded) onboarding();
+  const fresh = !state.settings.onboarded;
+  if (fresh) onboarding();
   watchForUpdates(() => state.settings.autoUpdate);
   watchResets();
   void setupGifts();
@@ -218,6 +221,7 @@ async function boot() {
   await new Promise((r) => setTimeout(r, Math.max(0, 1600 - (performance.now() - started))));
   $("#splash").classList.add("gone");
   setTimeout(() => $("#splash").remove(), 400);
+  greetUpdate(fresh);
 }
 
 boot().catch((e) => {

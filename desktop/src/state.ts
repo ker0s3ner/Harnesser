@@ -12,6 +12,7 @@ export type Chat = {
   pinned?: boolean; named?: "auto" | "user";
   settled?: boolean; unread?: boolean; noMemory?: boolean;
   todos?: Todo[];
+  draft?: string; // typed, not yet sent
 };
 export type Node = { id: string; kind: string; name: string; parent: string | null; path: string; folders?: string[]; instructions?: string; desc?: string; created?: string; isolated?: boolean };
 
@@ -26,7 +27,7 @@ const DEFAULTS = {
   sidebar: true, onboarded: false, autoUpdate: true,
   paid: [] as string[], voiceLang: "", voiceWords: "", voiceTidy: true, sideWidth: 264, season: "auto" as "auto" | "spring" | "summer" | "autumn" | "winter" | "off",
   notify: true, toasts: true, confirmDelete: true, confirmTerminal: true, wrap: false, uiFont: "", monoFont: "", monoSize: 12.5,
-  projectOrder: "name" as "name" | "recent", hideNav: [] as string[],
+  projectOrder: "name" as "name" | "recent", hideNav: [] as string[], seenVersion: "",
   prices: [] as { model: string; as: string; input: number; output: number; read: number | null; write: number | null }[],bg: "none", bgColor: "#1f2a44", bgDim: 65, bgBlur: 0, glass: true, ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234", home: "",
 };
 export type Settings = typeof DEFAULTS;
@@ -88,7 +89,7 @@ let timer: number | undefined;
 export function save() {
   clearTimeout(timer);
   timer = window.setTimeout(() => {
-    const chats = state.chats.filter((c) => c.messages.length).map((c) => ({ ...c, messages: c.messages.slice(-200) }));
+    const chats = state.chats.filter((c) => c.messages.length || c.draft).map((c) => ({ ...c, messages: c.messages.slice(-200) }));
     invoke("store_write", { name: "desktop.json", text: JSON.stringify({ ...state, chats }) });
   }, 300);
 }

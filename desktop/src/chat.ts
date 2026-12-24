@@ -17,7 +17,7 @@ import { asset } from "./asset";
 import { giftsHtml } from "./gifts";
 import { changesCard, fillDiff, parsePatch } from "./diff";
 import { lasted, replies, summary } from "./turns";
-import { exhausted, refreshUsage, until, windows } from "./usage";
+import { exhausted, refreshCodex, until, windows } from "./usage";
 import { enqueue, Queued, queueOf, take, waiting } from "./queue";
 import { briefing, Chat, chatById, env, foldersOf, installed, Msg, nodes, save, shortPath, state, ui } from "./state";
 import { Host } from "./agent";
@@ -35,6 +35,9 @@ export const redraw = (chatId?: string) => views.forEach((v) => (!chatId || v.ch
 /** Rewrites an element only when what it should hold changes: replacing an icon mid-click loses the click. */
 const holds = new WeakMap<Element, string>();
 const put = (el: Element, html: string) => { if (holds.get(el) !== html) { holds.set(el, html); el.innerHTML = html; } };
+
+/** Pictures attached but not sent, by chat. Text is kept with the chat itself, so it survives a restart. */
+const drafts = new Map<string, Turn["images"]>();
 
 const IMAGE = /^image\/(png|jpe?g|gif|webp)$/;
 
@@ -75,7 +78,7 @@ export class ChatView {
           <button class="icon" data-a="attach" title="Add images, or turn memory off">${I.plus}</button>
           <button data-a="folder" class="folder"></button><button data-a="branch" class="branch" hidden></button>
           <button data-a="yolo" class="yolo"></button><span class="grow"></span>
-          <button data-a="memory" class="nomemory" title="This chat neither reads nor adds to memory" hidden>Memory off</button><span class="meter"></span><button data-a="model" class="model"></button>
+          <button data-a="memory" class="nomemory" title="This chat neither reads nor adds to memory" hidden>Memory off</button><button class="meter" data-a="limits"></button><button data-a="model" class="model"></button>
           <button class="icon mic" data-a="mic" title="Dictate (⌘⇧D)">${I.mic}</button><button class="send" data-a="send" title="Send"></button>
         </div></div></div>
       <input type="file" accept="image/*" multiple hidden />`;
@@ -129,6 +132,7 @@ export class ChatView {
       if (a === "attach") menuAt(b!, [{ label: "Add images…", run: () => picker.click() },
         { label: "Memory", checked: state.settings.memory && !this.chat.noMemory, disabled: !state.settings.memory, run: () => this.toggleMemory() }]);
       if (a === "memory") this.toggleMemory();
+      if (a === "limits") dispatchEvent(new Event("limits"));
       if (a === "mic") void this.mic();
       if (a === "model") ui.modelPicker(this.chat, b!);
       if (a === "yolo") { state.settings.yolo = !state.settings.yolo; save(); redraw(); }
@@ -172,7 +176,7 @@ export class ChatView {
       if (act === "copy" && msg) navigator.clipboard.writeText(this.said(t));
       if (act === "diffs") {
         const card = t.closest(".changed")!, open = !card.querySelector("details.file[open]");
-        const rest = card.querySelector<HTMLDetailsElement>("details.rest");
+        const rest = card.querySelector<HTMLDetailsElement>("details.more");
         if (rest) rest.open = open;
         card.querySelectorAll<HTMLDetailsElement>("details.file").forEach((d) => { d.open = open; this.fill(d); });
       }
@@ -181,12 +185,16 @@ export class ChatView {
     // "toggle" doesn't bubble, so it is caught on the way down
     this.log.addEventListener("toggle", (e) => { const d = e.target as HTMLDetailsElement; if (d.matches("details.file")) this.fill(d); }, true);
     contexts.set(this.log, (t) => this.menu(t));
+    this.input.value = chat.draft ?? "";
+    this.files = drafts.get(chat.id) ?? [];
     hoverCards(this.log, (url) => ui.browser(url));
     chipCards(this.log);
     void prepare(chat.cwd).then(() => this.draw());
     views.add(this);
     this.draw();
     this.refreshBranch();
+    this.chips();
+    requestAnimationFrame(() => this.fit()); // the box can only be measured once it is on screen
   }
 
   toggleMemory() {
@@ -290,6 +298,8 @@ export class ChatView {
     this.el.querySelector(".composer")!.classList.toggle("shell", this.input.value.startsWith("!"));
     this.mentions.draw();
     this.status();
+    const draft = this.input.value || undefined;
+    if (draft !== this.chat.draft) { this.chat.draft = draft; save(); }
   }
 
   mic() {
@@ -320,6 +330,7 @@ export class ChatView {
   }
 
   chips() {
+    drafts.set(this.chat.id, this.files);
     const box = this.el.querySelector<HTMLElement>(".chips")!;
     box.innerHTML = this.files.map((f, i) => `<figure><img src="data:${f.mime};base64,${f.data}"><button data-i="${i}">${I.close}</button></figure>`).join("");
     box.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => { this.files.splice(+b.dataset.i!, 1); this.chips(); }));
@@ -482,7 +493,7 @@ export class ChatView {
     q(".send").classList.toggle("idle", !busy && !this.input.value.trim() && !this.files.length);
     const meter: string[] = [];
     for (const { label, used } of windows(c.provider)) {
-      meter.push(`<span title="${label}: ${Math.round((1 - used) * 100)}% left">${label}<b><u style="width:${(1 - used) * 100}%"></u></b></span>`);
+      meter.push(`<span title="${label}: ${Math.round((1 - used) * 100)}% left — click for limits and resets">${label}<b><u style="width:${(1 - used) * 100}%"></u></b></span>`);
     }
     put(q(".meter"), meter.join(""));
   }
@@ -701,7 +712,7 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
                                   host: chat.kind === "code" ? hostFor(chat) : undefined }, emit);
       stop = proc.stop;
       await proc.done;
-      if (key === "codex") await refreshUsage();
+      if (key === "codex") await refreshCodex();
       state.recent = [[key, chat.model] as [string, string], ...state.recent.filter(([p, m]) => p !== key || m !== chat.model)].slice(0, 6);
       if (limit && !stopped) {
         markSpent(key);

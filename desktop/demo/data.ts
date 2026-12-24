@@ -1,4 +1,6 @@
 // Made-up people, projects and chats for the web demo. Nothing here is real.
+import { version } from "../package.json";
+
 const now = Date.now(), minute = 60_000, hour = 60 * minute, day = 24 * hour;
 export const HOME = "/Users/you";
 const SITE = `${HOME}/code/bakery-site`, APP = `${HOME}/code/trail-app`;
@@ -42,7 +44,7 @@ export const desktop = {
   ],
   recent: [["claude", "claude-sonnet-5-6"], ["codex", "gpt-5.2-codex"], ["ollama", "gemma4:e4b"]],
   limits: { five_hour: { utilization: 0.38, resetsAt: Math.round(now / 1000) + 9_000 }, seven_day: { utilization: 0.61, resetsAt: Math.round(now / 1000) + 260_000 } },
-  settings: { onboarded: true, autoUpdate: false, autoName: false, notify: false, models: { claude: "claude-sonnet-5-6" } },
+  settings: { onboarded: true, seenVersion: version, autoUpdate: false, autoName: false, notify: false, models: { claude: "claude-sonnet-5-6" } },
 };
 
 const task = (n: number, title: string, status: string, priority: string, project: string, agent = "", type = "task") =>
