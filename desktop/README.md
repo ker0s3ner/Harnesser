@@ -9,7 +9,7 @@ and background tasks; an activity panel; Preferences; custom right-click menus.
 ## Coding agents
 
 - **Status line:** above the message box: working, waiting for you, stopped (Continue), failed (Retry), out of
-  usage or done (Review, Commit), with the fox (or that assistant's animal) acting it out (`src/strip.ts`, `src/fox.ts`).
+  usage or done (Review, Commit) (`src/strip.ts`).
 - **Branches and worktrees:** switch or create a branch, commit, push, open a pull request, or start a chat in a new
   worktree so two agents never edit the same files (`src/repo.ts`).
 - **Any agent:** GitHub Copilot, Cursor, Grok Build, Kiro, goose, Amp, Droid and some 35 more are reached over the

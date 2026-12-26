@@ -1,8 +1,6 @@
 // The line above the message box: what the assistant is doing or why it stopped, what to do next,
-// where the repository stands, and whoever is visiting (the fox, for Claude) acting it out.
+// and where the repository stands.
 import { pending } from "./approvals";
-import { walkerFrames } from "./buddies";
-import { FOX } from "./fox";
 import { I } from "./icons";
 import { esc } from "./md";
 import { PLANS, PROVIDERS } from "./providers";
@@ -19,7 +17,7 @@ export type Mood = "ready" | "listening" | "asleep" | "working" | "thinking" | "
 type Now = { mood: Mood; text: string; acts: [Act, string][] };
 type Run = { since: number; phase?: string } | undefined;
 
-const NAP = 3 * 60_000; // quiet this long and the fox curls up
+const NAP = 3 * 60_000; // quiet this long and a finished chat counts as idle
 
 const ago = (at: number) => {
   const m = Math.floor((Date.now() - at) / 60_000);
@@ -57,46 +55,24 @@ export function standing(chat: Chat, run: Run, typed: boolean): Now {
   return { mood: quiet ? "asleep" : "done", text: `Done${took ? ` in ${lasted(took)}` : ""} · ${ago(chat.updated)}`, acts: changed ? [["review", "Review"], ["commit", "Commit"]] : [] };
 }
 
-const POSE: Record<Mood, "stand" | "sit" | "sleep"> = {
-  ready: "sit", listening: "stand", asleep: "sleep", working: "stand", thinking: "sit",
-  asking: "sit", done: "sit", stopped: "sit", error: "sit", spent: "sleep",
-};
-const SAYS: Partial<Record<Mood, string>> = { asking: "!", stopped: "?", error: "…", thinking: "…", asleep: "z z", spent: "z z" };
-
 export function strip(on: (act: Act | "branch" | "changes", anchor: Element) => void) {
   const el = document.createElement("div");
   el.className = "strip";
   el.innerHTML = `<div class="now" role="status"><i></i><span></span></div>
-    <div class="den" aria-hidden="true"><div class="pet"><b></b><div class="skin"></div></div></div>
     <div class="acts"></div><button class="pill repo" data-s="branch" hidden></button><button class="pill diff" data-s="changes" hidden></button>`;
   const q = <T extends HTMLElement = HTMLElement>(s: string) => el.querySelector<T>(s)!;
-  const den = q(".den"), pet = q(".pet"), skin = q(".skin");
-  let who = "", was = "", drawn = "", timer = 0;
+  let drawn = "", timer = 0;
 
   el.addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-s]");
     if (b) on(b.dataset.s as Act, b);
   });
-  // a click on the fox and it leaps
-  den.addEventListener("click", () => { pet.classList.remove("leap"); void pet.offsetWidth; pet.classList.add("leap"); });
-  pet.addEventListener("animationend", (e) => { if (e.animationName === "pet-leap") pet.classList.remove("leap"); });
-
   function draw(chat: Chat, run: Run, typed: boolean, repo: Repo | null) {
     clearTimeout(timer);
     const now = standing(chat, run, typed);
-    if (who !== chat.provider) {
-      who = chat.provider;
-      el.dataset.who = who;
-      skin.innerHTML = who === "claude" ? FOX : `<div class="walk">${walkerFrames(who)}</div>`;
-    }
     el.dataset.mood = now.mood;
-    skin.dataset.pose = POSE[now.mood];
-    q(".pet b").textContent = SAYS[now.mood] ?? "";
     q(".now span").textContent = now.text;
     q(".now").title = now.text;
-    // a reply that has just ended well is worth a jump
-    if (now.mood === "done" && (was === "working" || was === "thinking")) pet.classList.add("leap");
-    was = now.mood;
     const html = now.acts.map(([a, label], i) => `<button class="pill${i ? "" : " main"}" data-s="${a}">${a === "stop" ? I.stop : ""}${esc(label)}</button>`).join("");
     if (html !== drawn) q(".acts").innerHTML = drawn = html;
     const branch = q(".repo"), diff = q(".diff");

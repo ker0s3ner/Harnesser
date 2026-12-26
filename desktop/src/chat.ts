@@ -15,7 +15,7 @@ import { attach, blocked, command, expand, paint, prepare } from "./mention";
 import { logo } from "./logo";
 import { cite, hoverCards, Source } from "./sources";
 import { Ev, PLANS, PROVIDERS, Turn } from "./providers";
-import { buddy } from "./buddies";
+import { buddy, walker, walkerFrames } from "./buddies";
 import { Act, strip } from "./strip";
 import { branchMenu, readRepo, Repo } from "./repo";
 import { cap, effortsFor, fullName, loadCatalog, modelName } from "./picker";
@@ -120,7 +120,7 @@ export class ChatView {
     this.el.className = "chat";
     this.el.innerHTML = `<div class="stage"><div class="log"></div><nav class="minimap" hidden></nav></div>
       <div class="hero"><div class="mark"><img src="${asset("mark.png")}" alt=""></div><h1></h1>${giftsHtml()}</div>
-      <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="queue" hidden></div><div class="approval" hidden></div><div class="composer"><div class="heard" hidden></div><div class="chips"></div>
+      <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="queue" hidden></div><div class="approval" hidden></div><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
         <div class="typing"><div class="mirror" aria-hidden="true"></div><textarea rows="1"></textarea></div><div class="warn" hidden></div>
         <div class="row status">
           <button class="icon" data-a="attach" title="Add images, or turn memory off">${I.plus}</button>
@@ -648,6 +648,8 @@ export class ChatView {
       : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
     const run = running.get(c.id);
     this.input.placeholder = run ? (run.input ? "Type to answer a running command…" : "Queue your next message…") : fresh ? (code ? "What do you want to build?" : "How can I help?") : "Reply, or !command to run it in your shell";
+    const pet = q(".cat");
+    if (pet.dataset.who !== c.provider) { pet.dataset.who = c.provider; pet.firstElementChild!.innerHTML = walkerFrames(c.provider); }
     this.strip.draw(c, run, !!this.input.value || !!this.files.length, this.repo);
     const busy = !!run && !this.input.value && !this.files.length;
     const warn = blocked(c, this.input.value);

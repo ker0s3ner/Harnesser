@@ -8,6 +8,11 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.1.1", groups: [
+    ["Fixed", [
+      "The animals are back to how they were: they hop onto the message box of a new chat, walk across and hop off.",
+    ]],
+  ] },
   { version: "1.1.0", groups: [
     ["New", [
       "Some 40 more agents over the Agent Client Protocol, including GitHub Copilot, Cursor, Grok Build, Kiro, goose, Amp and Droid, plus Aider and any agent of your own.",
