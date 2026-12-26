@@ -1,4 +1,5 @@
-// The chat list, grouped by workspace (code) or by date (chat), with its right-click menus.
+// The chat list, grouped by workspace or by activity (code) or by date (chat), with its right-click menus.
+import { pending } from "./approvals";
 import { redraw, running } from "./chat";
 import { I } from "./icons";
 import { esc } from "./md";
@@ -60,6 +61,9 @@ export function setupSidebar(current: () => string, onRemove: (c: Chat) => void)
     if (t.closest("[data-settle]") && chat) return settle(chat, !isSettled(chat));
     if (t.closest("[data-shelf]")) { state.settings.folded.settled = !state.settings.folded.settled; save(); return drawSidebar(); }
     if (t.closest("[data-older]")) { settledShown += 25; return drawSidebar(); }
+    const by = t.closest<HTMLElement>("[data-organize]")?.dataset.organize as "project" | "activity" | undefined;
+    if (by) { state.settings.organize = by; save(); return drawSidebar(); }
+    if (t.closest("[data-working]")) { state.settings.folded.working = !state.settings.folded.working; save(); return drawSidebar(); }
     if (t.closest("[data-add]")) ui.show(newChat(group === "-" ? "" : group));
     else if (chat && (picked.size || e.metaKey || e.ctrlKey || e.shiftKey) && !t.closest("[data-more]")) pick(chat.id, e.shiftKey);
     else if (chat && t.closest("[data-more]")) menuAt(t.closest("[data-more]")!, chatMenu(chat));
@@ -242,13 +246,32 @@ export function drawSidebar() {
   if (q) { box.innerHTML = chats.map((c) => row(c)).join("") || '<p class="none">No matches</p>'; return; }
   const done = chats.filter(isSettled);
   const pinned = chats.filter((c) => c.pinned);
-  let html = pinned.length ? `<h4>Pinned</h4>${pinned.map((c) => row(c)).join("")}` : "";
+  const byActivity = state.settings.mode === "code" && state.settings.organize === "activity";
+  /** A row that says where it works and what it is doing, for the list that isn't grouped by project. */
+  const card = (c: Chat) => `<div class="item card-row ${c.id === active ? "active" : ""} ${picked.has(c.id) ? "picked" : ""}" draggable="true" data-chat="${c.id}" style="--d:0">
+    <i class="badge" title="${esc(nodes[c.node]?.name ?? c.cwd)}">${esc(badgeOf(c))}</i>
+    ${running.has(c.id) && !pending(c.id) ? '<i class="pulse"></i>' : c.unread ? '<i class="unread" title="New reply"></i>' : ""}<span title="${esc(PROVIDERS[c.provider]?.label ?? "")}">${esc(c.title)}</span>
+    ${pending(c.id) ? '<time class="needs">Needs you</time>' : `<time>${age(c.updated)}</time>`}
+    ${c.messages.length && !running.has(c.id) ? `<button class="icon" data-settle title="Settle">${I.check}</button>` : ""}<button class="icon" data-more title="More">${I.more}</button></div>`;
+  const by = (key: string, label: string) => `<button data-organize="${key}" class="${state.settings.organize === key ? "on" : ""}">${label}</button>`;
+  let html = state.settings.mode === "code" ? `<div class="organize">${by("project", "Projects")}${by("activity", "Activity")}</div>` : "";
+  if (pinned.length) html += `<h4>Pinned</h4>${pinned.map((c) => (byActivity ? card(c) : row(c))).join("")}`;
   const rest = chats.filter((c) => !c.pinned && !isSettled(c));
   if (state.settings.mode === "chat") {
     const day = 86_400_000, midnight = new Date().setHours(0, 0, 0, 0);
     for (const [label, from, to] of [["Today", midnight, Infinity], ["Yesterday", midnight - day, midnight], ["Earlier", 0, midnight - day]] as const) {
       const some = rest.filter((c) => c.updated >= from && c.updated < to);
       if (some.length) html += `<h4>${label}</h4>${some.map((c) => row(c)).join("")}`;
+    }
+  } else if (byActivity) {
+    // what waits for you stays up here; what is busy by itself steps aside until it is done
+    const working = rest.filter((c) => running.has(c.id) && !pending(c.id));
+    const open = rest.filter((c) => !working.includes(c)).sort((a, b) => Number(!!pending(b.id)) - Number(!!pending(a.id)) || b.updated - a.updated);
+    if (open.length) html += `<h4>Active</h4>${open.map(card).join("")}`;
+    if (working.length) {
+      const folded = !!state.settings.folded.working;
+      html += `<button class="shelf ${folded ? "folded" : ""}" data-working><span>Working</span><small>${working.length}</small>${I.chevron}</button>`;
+      if (!folded) html += working.map(card).join("");
     }
   } else {
     const count = (id: string): number => rest.filter((c) => inTree(c) === id).length + kids(id).reduce((n, k) => n + count(k.id), 0);
@@ -276,5 +299,5 @@ export function drawSidebar() {
       if (done.length > settledShown) html += `<button class="older" data-older>${I.chevron}Show ${Math.min(25, done.length - settledShown)} more</button>`;
     }
   }
-  box.innerHTML = html || '<p class="none">No chats yet</p>';
+  box.innerHTML = html + (chats.length ? "" : '<p class="none">No chats yet</p>');
 }

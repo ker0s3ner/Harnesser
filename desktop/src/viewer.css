@@ -1,0 +1,60 @@
+/* Files drawn as what they are (viewer.ts). Documents and slides sit on white paper in either theme. */
+.viewer { flex: 1; width: 100%; height: 100%; min-height: 0; min-width: 0; overflow: auto; display: flex; flex-direction: column; }
+.viewer > .hint { margin: auto; }
+
+.viewer .gridhost { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.viewer .grid { flex: 1; min-height: 0; overflow: auto; }
+.viewer .grid table { border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.viewer .grid th, .viewer .grid td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 3px 8px; white-space: pre; max-width: 340px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.viewer .grid td.n { text-align: right; }
+.viewer .grid th { position: sticky; background: var(--card); color: var(--dim); font-weight: 500; text-align: center; }
+.viewer .grid thead th { top: 0; z-index: 2; min-width: 64px; cursor: pointer; }
+.viewer .grid thead th:first-child { left: 0; z-index: 3; min-width: 0; }
+.viewer .grid tbody th { left: 0; z-index: 1; }
+.viewer .sheettabs { display: flex; gap: 2px; overflow-x: auto; padding: 4px 8px; border-top: 1px solid var(--line); flex: none; }
+.viewer .sheettabs button { background: none; border: 0; border-radius: 6px; padding: 4px 10px; color: var(--dim); white-space: nowrap; font-size: 12px; }
+.viewer .sheettabs button.on { background: var(--card); color: var(--text); }
+.viewer .cut { margin: 0; padding: 4px 10px; font-size: 11px; color: var(--faint); }
+
+.viewer > .paper { box-sizing: border-box; width: min(820px, calc(100% - 24px)); margin: 12px auto; padding: 40px clamp(18px, 6%, 56px); border-radius: 8px; flex: none;
+  background: #fff; color: #1c1b1f; line-height: 1.6; overflow-x: auto;
+  --text: #1c1b1f; --dim: #55535c; --faint: #8b8994; --line: #e6e4ea; --line2: #d5d3da; --card: #f5f4f7; --bg: #fff; --c-key: #8b3fbf; --c-str: #2d7a3e; --c-num: #a2590f; --c-fn: #1f63b5; --c-type: #94641a; --c-prop: #1c6e7d; }
+.viewer > .paper img { max-width: 100%; height: auto; }
+.viewer > .paper table { border-collapse: collapse; }
+.viewer > .paper td, .viewer > .paper th { border: 1px solid var(--line2); padding: 4px 8px; vertical-align: top; }
+.viewer > .paper pre.out { background: none; border-left: 2px solid var(--line2); padding: 4px 10px; white-space: pre-wrap; font-size: 12px; }
+.viewer > .paper pre.out.bad { border-color: #c0392b; color: #c0392b; }
+
+.viewer .deck { display: flex; flex-direction: column; gap: 14px; padding: 14px; width: min(960px, 100%); margin: 0 auto; box-sizing: border-box; }
+.viewer .deck figure { margin: 0; flex: none; }
+.viewer .deck figcaption { font-size: 11px; color: var(--faint); text-align: center; margin-top: 4px; }
+.viewer .slide { box-shadow: 0 0 0 1px var(--line2), 0 2px 10px #0000001a; position: relative; container-type: inline-size; aspect-ratio: var(--ratio); background: #fff; color: #1c1b1f; border-radius: 6px; overflow: hidden; }
+.viewer .shape { position: absolute; box-sizing: border-box; overflow: hidden; }
+.viewer .shape p { margin: 0 0 .3em; line-height: 1.2; }
+.viewer .shape.title { display: flex; flex-direction: column; justify-content: center; font-weight: 600; }
+.viewer img.shape { object-fit: contain; }
+.viewer .shape table { width: 100%; height: 100%; border-collapse: collapse; }
+.viewer .shape td { border: 1px solid #ccc; padding: .4cqw; vertical-align: top; }
+.viewer .shape.missing { border: 1px dashed #bbb; display: grid; place-items: center; font-size: 1.6cqw; color: #888; }
+
+.viewer .pages { display: flex; flex-direction: column; gap: 10px; padding: 12px; width: min(900px, 100%); margin: 0 auto; box-sizing: border-box; }
+.viewer .page { width: 100%; background: #fff; flex: none; border-radius: 3px; overflow: hidden; }
+.viewer .page canvas { width: 100%; display: block; }
+
+.viewer .picture { flex: 1; display: grid; place-items: center; padding: 16px; min-height: 0; }
+.viewer .picture img, .viewer .picture video { max-width: 100%; max-height: 100%; min-height: 0; }
+.viewer .picture audio { width: min(420px, 100%); }
+.viewer .specimen { padding: 24px; overflow-wrap: anywhere; }
+.viewer iframe.artifact { flex: 1; border: 0; width: 100%; min-height: 300px; background: #fff; }
+.view-preview > .viewer { height: 100%; }
+
+/* what a reply made, and Claude documents it links to */
+.made { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.made button { display: flex; align-items: center; gap: 10px; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; color: var(--text); max-width: 420px; }
+.made button:hover { border-color: var(--line2); }
+.made button span { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.made button b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.made button small { color: var(--faint); font-size: 11px; }
+.made button > svg { width: 15px; height: 15px; flex: none; color: var(--faint); }
+a:has(> .made) { display: block; text-decoration: none; color: inherit; }
+a > .made small, a > .made b { text-decoration: none; }

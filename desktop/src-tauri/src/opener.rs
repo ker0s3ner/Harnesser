@@ -20,7 +20,7 @@ for a; do
   case $a in
     http://*|https://*|localhost:*|127.0.0.1:*) page "$a" ;;
     file://*.html|file://*.htm) page "$a" ;;
-    *.html|*.htm) [ -n "$plain" ] && [ -f "$a" ] && case $a in /*) page "$a" ;; *) page "$PWD/$a" ;; esac ;;
+    *.html|*.htm|*.pdf|*.docx|*.xlsx|*.xlsm|*.pptx|*.odt|*.ods|*.odp|*.csv|*.tsv|*.ipynb) [ -n "$plain" ] && [ -f "$a" ] && case $a in /*) page "$a" ;; *) page "$PWD/$a" ;; esac ;;
   esac
 done
 [ -n "$found" ] && exit 0
@@ -72,6 +72,8 @@ pub fn watch(app: AppHandle) {
                 if file.extension().is_none_or(|x| x != "url") { continue; }
                 let asked = fs::read_to_string(&file).unwrap_or_default();
                 let _ = fs::remove_file(&file);
+                // a document goes to the app's own viewers rather than to a page
+                if asked.starts_with('/') && !is_page(&asked) { let _ = app.emit_to("main", "open-file", asked); continue; }
                 let url = match asked.strip_prefix("file://") {
                     Some(p) => local(&decode(p.split(['?', '#']).next().unwrap_or(p)), &mut served),
                     None if asked.starts_with('/') => local(&asked, &mut served),
@@ -81,6 +83,11 @@ pub fn watch(app: AppHandle) {
             }
         }
     });
+}
+
+fn is_page(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p.ends_with(".html") || p.ends_with(".htm")
 }
 
 /// An html file as an address: its folder is served on a port of its own, so relative and

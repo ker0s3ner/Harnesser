@@ -25,7 +25,7 @@ fn label(id: &str) -> String { format!("browser-{id}") }
 fn fit(width: f64) -> f64 { (width / 800.0).clamp(0.65, 1.0) }
 
 #[tauri::command]
-pub async fn browser_open(app: AppHandle, id: String, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+pub async fn browser_open(app: AppHandle, id: String, url: String, x: f64, y: f64, w: f64, h: f64, exact: bool) -> Result<(), String> {
     let window = app.get_window("main").ok_or("no window")?;
     let (handle, pane) = (app.clone(), id.clone());
     let opener = app.clone();
@@ -42,17 +42,18 @@ pub async fn browser_open(app: AppHandle, id: String, url: String, x: f64, y: f6
             let _ = handle.emit_to("main", "nav", Nav { id: pane.clone(), url: p.url().to_string(), loading });
         });
     let view = window.add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(w.max(1.0), h.max(1.0))).map_err(|e| e.to_string())?;
-    let _ = view.set_zoom(fit(w));
+    let _ = view.set_zoom(if exact { 1.0 } else { fit(w) });
     Ok(())
 }
 
 #[tauri::command]
-pub async fn browser_bounds(app: AppHandle, id: String, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Result<(), String> {
+pub async fn browser_bounds(app: AppHandle, id: String, x: f64, y: f64, w: f64, h: f64, visible: bool, exact: bool) -> Result<(), String> {
     let Some(v) = app.get_webview(&label(&id)) else { return Ok(()) };
     if !visible { return v.hide().map_err(|e| e.to_string()); }
     v.set_position(LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
     v.set_size(LogicalSize::new(w.max(1.0), h.max(1.0))).map_err(|e| e.to_string())?;
-    let _ = v.set_zoom(fit(w));
+    // a chosen device size is shown at its true width; only a narrow panel is shrunk to fit
+    let _ = v.set_zoom(if exact { 1.0 } else { fit(w) });
     v.show().map_err(|e| e.to_string())
 }
 

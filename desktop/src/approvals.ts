@@ -35,7 +35,7 @@ export function withdraw(chat: string) {
   for (const w of [...(waiting.get(chat) ?? [])]) w.answer("deny");
 }
 
-const VERB: Record<string, string> = { Bash: "run a command", WebFetch: "read a web page", Write: "write a file", Edit: "edit a file", MultiEdit: "edit a file", Read: "read a file", run: "run a command", open: "open a web page", page: "use a web page" };
+const VERB: Record<string, string> = { "a tool": "use a tool", Bash: "run a command", WebFetch: "read a web page", Write: "write a file", Edit: "edit a file", MultiEdit: "edit a file", Read: "read a file", run: "run a command", open: "open a web page", page: "use a web page" };
 
 export function drawApproval(box: HTMLElement, chat: Chat) {
   const q = pending(chat.id);
@@ -47,7 +47,7 @@ export function drawApproval(box: HTMLElement, chat: Chat) {
   const folder = chat.cwd.split(/[/\\]/).filter(Boolean).pop() ?? "this folder";
   box.innerHTML = `<header><b>${esc(q.who)} wants to ${VERB[q.tool] ?? `use ${esc(q.tool.replace(/^mcp__/, "").replace(/__/g, " · "))}`}</b>${more ? `<small>${more} more waiting</small>` : ""}</header>
     ${q.why ? `<p>${esc(q.why)}</p>` : ""}<pre>${esc(q.detail)}</pre>
-    <small class="rule">${q.rules.length ? `Allowing it for longer covers <code>${esc(q.rules.join(", ").replace(/local:\w+:/g, ""))}</code> in ${esc(shortPath(chat.cwd))}` : "This one can only be allowed once."}</small>
+    <small class="rule">${q.rules.length ? `Allowing it for longer covers <code>${esc(q.rules.join(", ").replace(/(local|acp):[\w-]+:/g, ""))}</code> in ${esc(shortPath(chat.cwd))}` : "This one can only be allowed once."}</small>
     <div class="choices"><button data-a="deny">Deny</button><span></span>${q.rules.length ? `<button data-a="always" title="Remembered for this folder. Undo in Settings → Permissions.">Always allow in ${esc(folder)}</button><button data-a="chat">Allow for this chat</button>` : ""}<button class="primary" data-a="once">Allow once</button></div>`;
   box.querySelectorAll<HTMLButtonElement>("[data-a]").forEach((b) => b.addEventListener("click", () => q.answer(b.dataset.a as Answer)));
 }

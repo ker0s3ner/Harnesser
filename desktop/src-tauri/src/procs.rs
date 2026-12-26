@@ -4,12 +4,21 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, process::Command, sync::mpsc};
 
 /// The only programs the interface may start through proc_start / proc_capture.
-const ALLOWED: &[&str] = &["claude", "codex", "gemini", "agy", "opencode", "qwen", "ollama", "lms", "git"];
+const ALLOWED: &[&str] = &["claude", "codex", "gemini", "agy", "opencode", "qwen", "ollama", "lms", "aider", "git"];
+
+/// The catalogue of protocol agents, the same file the interface reads.
+const CATALOGUE: &str = include_str!("../../src/acp-agents.json");
+
+fn catalogued() -> Vec<String> {
+    let list: serde_json::Value = serde_json::from_str(CATALOGUE).unwrap_or_default();
+    list.as_array().into_iter().flatten().flat_map(|a| a["bins"].as_array().cloned().unwrap_or_default())
+        .filter_map(|b| b.as_str().map(String::from)).collect()
+}
 
 enum Ctl { Input(String), Eof, Kill }
 
 #[derive(Default)]
-pub struct Procs(Mutex<HashMap<String, mpsc::UnboundedSender<Ctl>>>, Mutex<std::collections::HashSet<u32>>);
+pub struct Procs(Mutex<HashMap<String, mpsc::UnboundedSender<Ctl>>>, Mutex<std::collections::HashSet<u32>>, Mutex<Vec<String>>);
 
 impl Procs {
     /// On quit: a dev server left running by an agent goes too.
@@ -145,7 +154,8 @@ fn launch(app: AppHandle, id: String, mut cmd: Command, stdin: Option<String>, k
 
 #[tauri::command]
 pub fn env_info() -> EnvInfo {
-    let mut bins: Vec<String> = ALLOWED.iter().chain(["xcrun"].iter()).filter(|b| which::which(b).is_ok()).map(|b| b.to_string()).collect();
+    let mut bins: Vec<String> = ALLOWED.iter().chain(["xcrun"].iter()).map(|b| b.to_string()).chain(catalogued())
+        .filter(|b| which::which(b).is_ok()).collect();
     // only a full Xcode has the Simulator; the command line tools alone have xcrun but no simctl
     if cfg!(target_os = "macos") && std::process::Command::new("xcrun").args(["-f", "simctl"]).output().is_ok_and(|o| o.status.success()) {
         bins.push("simctl".into());
@@ -177,6 +187,26 @@ pub async fn proc_start(app: AppHandle, id: String, bin: String, args: Vec<Strin
     // Claude Code asks for permission over its own input, so that stays open until it is done
     let asks = bin == "claude" && c.as_std().get_args().any(|a| a == "--permission-prompt-tool");
     launch(app, id, c, Some(stdin), asks, true)
+}
+
+/// Agents of the user's own: remembered for this run so they can be started, returning those that exist.
+#[tauri::command]
+pub fn acp_allow(state: State<Procs>, programs: Vec<String>) -> Vec<String> {
+    let there = programs.iter().filter(|p| which::which(p).is_ok()).cloned().collect();
+    *state.2.lock().unwrap() = programs;
+    there
+}
+
+/// An agent that speaks the Agent Client Protocol: lines both ways until it is killed.
+#[tauri::command]
+pub async fn acp_start(app: AppHandle, id: String, bin: String, args: Vec<String>, env: HashMap<String, String>, cwd: String) -> Result<(), String> {
+    if !catalogued().contains(&bin) && !app.state::<Procs>().2.lock().unwrap().contains(&bin) {
+        return Err(format!("{bin} is not a program Harnesser runs"));
+    }
+    let program = which::which(&bin).map_err(|_| format!("{bin} is not installed"))?;
+    let mut c = base(&program);
+    c.args(args).envs(env).current_dir(workdir(&cwd));
+    launch(app, id, c, None, true, true)
 }
 
 #[tauri::command]

@@ -44,7 +44,9 @@ function git(args: string[]) {
   if (what.includes("rev-parse")) return what.includes("--show-toplevel") ? cwd : "main\n";
   if (what.includes("ls-files")) return what.includes("--others") && !what.includes("--cached") ? "" : relative(cwd).join("\n");
   if (what.includes("--numstat")) return "1\t1\tsrc/order/form.ts\n";
-  if (what.includes("status")) return " M src/order/form.ts\n";
+  if (what.includes("status")) return "# branch.oid 1a2b3c4d5e\n# branch.head main\n# branch.upstream origin/main\n# branch.ab +1 -0\n1 .M N... 100644 100644 100644 a b src/order/form.ts\n";
+  if (what.includes("for-each-ref")) return "main\npickup-time\nopening-hours\n";
+  if (what.includes("worktree")) return `worktree ${cwd}\nbranch refs/heads/main\n\nworktree ${cwd}-pickup-time\nbranch refs/heads/pickup-time\n`;
   if (what.includes("diff")) return PATCH;
   return "";
 }
@@ -79,8 +81,11 @@ export async function invoke<T = any>(command: string, args: any = {}): Promise<
       case "env_info": return { os: "macos", arch: "aarch64", home: HOME, scratch: `${HOME}/chat`, bins: ["claude", "codex", "gemini", "agy", "opencode", "ollama", "qwen", "git"] };
       case "store_read": if (args.name in store) return store[args.name]; throw "not there";
       case "store_write": store[args.name] = args.text; return;
-      case "app_version": return "1.0.0";
+      case "app_version": return "1.1.0";
+      case "acp_allow": return [];
+      case "remote_info": case "remote_set": case "remote_forget": return { on: false, url: "", link: "" };
       case "proc_capture":
+        if (args.bin === "lsof") return "p1\ncnode\nn*:5173\np2\ncPython\nn127.0.0.1:8000\n";
         if (args.bin === "git") return git(args.args);
         if (args.bin === "codex") return args.args[0] === "debug" ? JSON.stringify({ models: [{ slug: "gpt-5.2-codex", display_name: "GPT-5.2 Codex" }, { slug: "gpt-5.2", display_name: "GPT-5.2" }] }) : "Logged in";
         if (args.bin === "opencode") return "opencode/qwen3-coder\n";
@@ -112,6 +117,8 @@ export async function invoke<T = any>(command: string, args: any = {}): Promise<
       case "fs_read": if (args.path in files) return files[args.path]; throw "not there";
       case "agent_list": return relative(args.root);
       case "agent_read": if (`${args.root}/${args.path}` in files) return files[`${args.root}/${args.path}`]; throw "not there";
+      case "agent_bytes": return "";
+      case "agent_export": return `${HOME}/Downloads/${args.path.split("/").pop()}`;
       case "agent_write": files[`${args.root}/${args.path}`] = args.content; return "written";
       case "gh_list": return "[]";
       case "gh_mine": return args.kind === "pr"

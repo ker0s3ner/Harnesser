@@ -1,10 +1,12 @@
 // The right-hand side panel: tabs for Simulator, changes, browser, files, terminal, side chat, tasks, preview.
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
-import { invoke, offPty, onNav, onPty, uid } from "./api";
+import { invoke, offPty, onPty, uid } from "./api";
+import { localServers, normalise, Web, web } from "./web";
 import { servers } from "./agent";
 import { ChatView, git, running } from "./chat";
 import { load } from "./widget";
+import { view } from "./viewer";
 import { I } from "./icons";
 import { badge, Source, titles } from "./sources";
 import { diffRows, FileChange, parsePatch } from "./diff";
@@ -45,11 +47,12 @@ export function toggle(open = !panel.open) {
 export function draw() {
   const el = root();
   if (!el.firstElementChild) {
-    el.innerHTML = `<div class="resize"></div><header data-tauri-drag-region><div class="tabs"></div><button class="icon add" title="New tab">${I.plus}</button></header>
+    el.innerHTML = `<div class="resize"></div><header data-tauri-drag-region><div class="modes">${MODES.map(([kind, label]) => `<button data-m="${kind}" title="${label}">${KINDS.find((k) => k.kind === kind)!.icon}<span>${label}</span></button>`).join("")}</div><div class="tabs"></div><button class="icon add" title="New tab">${I.plus}</button></header>
       <div class="views"></div><div class="launcher"></div>`;
     el.querySelector(".add")!.addEventListener("click", (e) => menuAt(e.currentTarget as Element,
       kinds().map((k) => ({ label: k.label, hint: k.key ? shortcutFor(k.key) : "", run: () => open(k.kind) }))));
     el.querySelector(".resize")!.addEventListener("mousedown", (e) => drag(e as MouseEvent));
+    el.querySelectorAll<HTMLElement>("[data-m]").forEach((b) => b.addEventListener("click", () => void workspace(b.dataset.m as Kind)));
   }
   el.querySelector(".tabs")!.innerHTML = panel.tabs.map((t) => `<div class="tab ${t === panel.active ? "on" : ""}" data-id="${t.id}">
     ${KINDS.find((k) => k.kind === t.kind)?.icon ?? (t.kind === "sources" ? I.globe : I.eye)}<span>${esc(t.title)}</span><button title="Close">${I.close}</button></div>`).join("");
@@ -62,6 +65,7 @@ export function draw() {
     ]);
   });
   for (const t of panel.tabs) t.el.hidden = t !== panel.active;
+  el.querySelectorAll<HTMLElement>("[data-m]").forEach((b) => b.classList.toggle("on", b.dataset.m === panel.active?.kind));
   const launcher = el.querySelector<HTMLElement>(".launcher")!;
   launcher.hidden = !!panel.active;
   launcher.innerHTML = kinds().map((k) => `<button data-k="${k.kind}">${k.icon}<span>${k.label}</span><kbd>${k.key ? esc(shortcutFor(k.key)) : ""}</kbd></button>`).join("");
@@ -177,63 +181,48 @@ export function openTerminal(cwd: string, command = "") {
 }
 
 /* ------------------------------------------------------------------- browser */
-export function normalise(input: string): string {
-  const s = input.trim();
-  if (/^https?:\/\//i.test(s)) return s;
-  if (/^(localhost|127\.0\.0\.1)(:|\/|$)/.test(s)) return "http://" + s;
-  if (/^[^\s]+\.[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(s)) return "https://" + s;
-  return state.settings.search + encodeURIComponent(s);
-}
+export { normalise };
+const webs = new Map<Tab, Web>();
 
 /** A page in a tab of its own; one already showing it, or one still empty, is used instead. */
 export function openBrowser(url = "") {
-  const tabs = panel.tabs.filter((x) => x.kind === "browser");
-  const found = url ? tabs.find((x) => (x.el as any).url === normalise(url)) ?? tabs.find((x) => !(x.el as any).url) : undefined;
-  if (found) {
-    if (!panel.open) toggle(true);
-    select(found);
-    if (!(found.el as any).url) (found.el as any).go(url);
-    return;
-  }
-  openTab(url);
+  const tabs = [...webs.keys()];
+  const found = url ? tabs.find((t) => webs.get(t)!.url === normalise(url)) ?? tabs.find((t) => !webs.get(t)!.url) : undefined;
+  if (!found) return void openTab(url);
+  if (!panel.open) toggle(true);
+  select(found);
+  if (!webs.get(found)!.url) void webs.get(found)!.go(url);
 }
 
-function openTab(url = "") {
+function openTab(url = ""): Tab {
   const t = add("browser", "Browser");
-  t.el.innerHTML = `<div class="bar"><button class="icon" data-nav="back">${I.back}</button><button class="icon" data-nav="forward">${I.forward}</button>
-    <button class="icon" data-nav="reload">${I.retry}</button><input placeholder="Search or enter a URL (localhost:3000 works)" spellcheck="false" /></div>
-    <div class="view"><div class="hint">Type an address above.</div></div>`;
-  const input = t.el.querySelector("input")!, view = t.el.querySelector<HTMLElement>(".view")!;
-  let made = false, opening = false;
-  const rect = () => { const r = view.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
-  // the page is a native webview above the interface, so hide it under menus, dialogs and other tabs
-  t.sync = () => {
-    if (made) invoke("browser_bounds", { id: t.id, ...rect(), visible: panel.open && panel.active === t && !document.querySelector(".overlay") });
-  };
-  const go = async (to: string) => {
-    if (!to.trim() || opening) return;
-    const target = normalise(to);
-    input.value = target;
-    (t.el as any).url = target;
-    if (made) await invoke("browser_nav", { id: t.id, action: "go", url: target });
-    else {
-      opening = true;
-      try { await invoke("browser_open", { id: t.id, url: target, ...rect() }); made = true; view.innerHTML = ""; t.sync!(); }
-      catch (e) { view.innerHTML = `<div class="hint">${esc(String(e))}</div>`; }
-      opening = false;
-    }
-  };
-  (t.el as any).go = go;
-  (t.el as any).id_ = t.id;
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(input.value); });
-  t.el.querySelectorAll<HTMLButtonElement>("[data-nav]").forEach((b) =>
-    b.addEventListener("click", () => made && invoke("browser_nav", { id: t.id, action: b.dataset.nav })));
-  onNav(t.id, (u, loading) => { if (!loading) dispatchEvent(new CustomEvent("page-loaded", { detail: t.id })); (t.el as any).url = u; input.value = u; t.title = u.replace(/^https?:\/\//, "").split("/")[0]; draw(); });
-  const observer = new ResizeObserver(() => t.sync!());
-  observer.observe(view);
-  t.close = () => { observer.disconnect(); invoke("browser_close", { id: t.id }); };
-  t.focus = () => { if (!made) input.focus(); };
-  if (url || state.settings.homepage) go(url || state.settings.homepage); else input.focus();
+  const page = web(t.el, t.id, url, () => panel.open && panel.active === t, (title) => { t.title = title; draw(); });
+  webs.set(t, page);
+  t.sync = page.sync;
+  t.focus = page.focus;
+  t.close = () => { webs.delete(t); page.destroy(); };
+  return t;
+}
+
+/* ----------------------------------------------------------------- workspace */
+const MODES: [Kind, string][] = [["browser", "Preview"], ["files", "Code"], ["changes", "Changes"]];
+
+/** Building wants the work in view: the panel takes most of the window and the chat stays beside it. */
+function widen() {
+  const side = state.settings.sidebar ? state.settings.sideWidth : 0;
+  const wide = Math.min(innerWidth - side - 420, innerWidth * 0.62);
+  if (root().offsetWidth < wide) document.documentElement.style.setProperty("--panel", wide + "px");
+}
+
+/** Preview, Code or Changes: go to the one already open, or make it. Preview finds your dev server itself. */
+export async function workspace(kind: Kind) {
+  if (!panel.open) toggle(true);
+  widen();
+  if (kind !== "browser") return open(kind);
+  const had = [...webs.keys()].pop();
+  if (had) return select(had);
+  const [server] = await localServers();
+  openTab(server?.url);
 }
 
 /** The agents' own tab, so they never take over one of yours: resolved once the page has loaded. */
@@ -249,11 +238,11 @@ export async function agentBrowser(url = ""): Promise<string> {
     addEventListener("page-loaded", done);
     setTimeout(done, 12_000);
   });
-  if (tab) { if (!panel.open) toggle(true); select(tab); if (target) (tab.el as any).go(target); }
-  else { openTab(target); tab = agentTab = panel.active!; }
+  if (tab) { if (!panel.open) toggle(true); select(tab); if (target) void webs.get(tab)!.go(target); }
+  else tab = agentTab = openTab(target);
   await loaded;
   await new Promise((r) => setTimeout(r, target ? 700 : 0)); // let scripts draw the page
-  return (tab.el as any).id_;
+  return tab.id;
 }
 
 /* ----------------------------------------------------------------- side chat */
@@ -444,12 +433,17 @@ export function openSources(list: Source[], images: { src: string; alt: string }
   t.el.querySelectorAll<HTMLElement>(".source").forEach((b) => b.addEventListener("click", () => ui.browser(b.dataset.url!)));
 }
 
-/** HTML from a reply, run in a sandboxed frame with no access to the app. */
-export function openPreview(html: string) {
+/** A code block from a reply, shown drawn: a page, a component, a drawing, a table or a document. */
+export function openPreview(source: string, lang = "html") {
   let t = panel.tabs.find((x) => x.kind === "preview");
   if (!t) t = add("preview", "Preview");
   else { if (!panel.open) toggle(true); select(t); }
-  const frame = document.createElement("iframe");
-  t.el.replaceChildren(frame);
-  void load(frame, html);
+  const box = document.createElement("div");
+  t.el.replaceChildren(box);
+  if (lang === "html" || lang === "svg") {
+    const frame = box.appendChild(document.createElement("iframe"));
+    box.className = "viewer view-page";
+    frame.className = "artifact";
+    void load(frame, source);
+  } else void view(box, { name: `preview.${lang}`, text: source, bytes: async () => new TextEncoder().encode(source), browse: openBrowser });
 }

@@ -10,8 +10,10 @@ import { forget } from "./queue";
 import { watchResets } from "./resets";
 import { setupGifts } from "./gifts";
 import { I } from "./icons";
+import { syncNotes } from "./memory";
 import { closeMenus, contexts, dialog, Item, menuAt, openMenu } from "./menu";
 import * as side from "./panel";
+import { palette } from "./palette";
 import { loadPicture } from "./background";
 import { boardPage } from "./board";
 import { walker } from "./buddies";
@@ -24,6 +26,7 @@ import { loadCatalog, modelPicker } from "./picker";
 import { refreshUsage } from "./usage";
 import { ACTIONS, applyLook, combo, comboOf, preferences, pretty } from "./prefs";
 import { PROVIDERS } from "./providers";
+import { hostRemote } from "./remote-host";
 import { chatMenu, drawSidebar, setupSidebar } from "./sidebar";
 import { Chat, chatById, installed, env, Kind, load, newChat, save, state, ui, usable } from "./state";
 
@@ -86,6 +89,7 @@ const actions: Record<string, () => void> = {
   terminal: () => side.open("terminal"), sidechat: () => side.open("chat"),
   model: () => ui.modelPicker(current()), prefs: () => preferences(),
   find: () => view.search.open(),
+  palette: () => palette(Object.entries(ACTIONS).filter(([a]) => a !== "palette").map(([a, [label]]) => ({ label, hint: pretty(combo(a)), run: () => actions[a]() }))),
 };
 
 function editMenu(field: HTMLInputElement | HTMLTextAreaElement): Item[] {
@@ -176,13 +180,14 @@ async function boot() {
   // one of each, hopping in along the bar (the season's easter eggs apply to them too)
   $("#splash .parade").innerHTML = ["claude", "codex", "antigravity", "opencode", "ollama", "qwen", "lmstudio"].map((p) => walker(p)).join("");
   status("Finding assistants");
-  Object.assign(ui, { show, refresh, active: () => view.chat.id, modelPicker: (chat: Chat, anchor?: Element) => modelPicker(chat, anchor ?? document.querySelector(".dock .model"), () => { redraw(chat.id); refresh(); }), prefs: (tab?: string) => preferences(tab), browser: side.openBrowser,
+  Object.assign(ui, { show, refresh, active: () => view.chat.id, reference: (path: string) => view.reference(path), modelPicker: (chat: Chat, anchor?: Element) => modelPicker(chat, anchor ?? document.querySelector(".dock .model"), () => { redraw(chat.id); refresh(); }), prefs: (tab?: string) => preferences(tab), browser: side.openBrowser,
                       preview: side.openPreview, agentBrowser: side.agentBrowser, sources: side.openSources, file: side.openFile, terminal: side.openTerminal });
   shell();
   fnKeys();
   side.setup(current, (a) => pretty(combo(a)));
   // `open` and $BROWSER in agents and terminals arrive here (opener.rs)
   void listen<string>("open-url", (e) => side.openBrowser(e.payload));
+  void listen<string>("open-file", (e) => side.openFile(e.payload));
   setupSidebar(() => view?.chat.id ?? "", removeChat);
   side.draw();
   show(latest(state.settings.mode));
@@ -192,6 +197,8 @@ async function boot() {
   addEventListener("draft", (e) => { view.input.value = (e as CustomEvent<string>).detail; view.input.dispatchEvent(new Event("input")); view.focus(); });
   addEventListener("contextmenu", rightClick);
   addEventListener("overlays", side.sync);
+  addEventListener("review", () => side.open("changes"));
+  addEventListener("focus", () => void view.refreshBranch());
   addEventListener("resize", side.sync);
   addEventListener("setup", onboarding);
   addEventListener("wipe", () => { [...state.chats].forEach(removeChat); });
@@ -221,6 +228,9 @@ async function boot() {
   if (fresh) onboarding();
   watchForUpdates(() => state.settings.autoUpdate);
   watchResets();
+  void hostRemote();
+  void syncNotes();
+  setInterval(syncNotes, 3_600_000);
   void setupGifts();
 
   // long enough to be seen, never a wait

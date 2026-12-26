@@ -11,7 +11,9 @@ import qwen from "./logos/qwen-color.svg?raw";
 const LOGOS: Record<string, string> = { claude, codex: openai, gemini, antigravity, opencode, ollama, qwen, lmstudio };
 
 export function logo(provider: string): string {
-  const svg = LOGOS[provider] ?? openai;
+  const svg = LOGOS[provider];
+  // no mark of its own: its first letter
+  if (!svg) return `<span class="logo letter">${(provider.replace(/^x-/, "")[0] ?? "?").toUpperCase().replace(/[^A-Z0-9]/, "?")}</span>`;
   // one-colour marks are drawn inline so they follow the text; coloured ones as pictures, so their gradients can't clash
   return svg.includes("currentColor") ? `<span class="logo">${svg}</span>` : `<img class="logo" alt="" src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
 }

@@ -1,0 +1,35 @@
+/* ---- the browser */
+.bar.nav { gap:2px; padding:7px 8px; }
+.address { flex:1; min-width:0; display:flex; align-items:center; gap:7px; height:30px; margin:0 6px; padding:0 4px 0 11px; border-radius:15px; background:var(--sel); border:1px solid transparent; }
+.address:focus-within { border-color:var(--line2); background:var(--card); }
+.address i { display:flex; color:var(--faint); } .address svg { width:13px; height:13px; }
+.bar .address input { border:0; background:transparent; box-shadow:none; padding:0; }
+.bar.nav .errors { flex:none; padding:2px 9px; border-radius:11px; background:#ee6f6622; color:#ee6f66; font-size:12px; }
+.load { height:2px; margin-bottom:-2px; z-index:1; overflow:hidden; }
+.load::after { content:""; display:block; width:40%; height:100%; background:var(--accent); animation:load 1.1s ease-in-out infinite; }
+.load[hidden] { display:none; }
+@keyframes load { from { transform:translateX(-100%); } to { transform:translateX(260%); } }
+.view-browser .view { display:flex; justify-content:center; }
+.view-browser .frame { height:100%; display:grid; place-items:center; flex:none; }
+.view-browser.device .view { padding:12px; background:var(--sidebar); }
+.view-browser.device .frame { border:1px solid var(--line2); border-radius:14px; overflow:hidden; background:var(--bg); }
+.start { position:absolute; inset:0; overflow:auto; background:var(--bg); padding:28px 20px; }
+.start[hidden] { display:none; }
+.start > div { max-width:520px; margin:0 auto; }
+.start h3 { margin:0 0 10px; font-size:12px; font-weight:600; color:var(--faint); }
+.start h3 ~ h3 { margin-top:24px; }
+.start p { margin:0; color:var(--dim); }
+.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; }
+.cards button { flex-direction:column; align-items:flex-start; gap:2px; padding:11px 13px; border:1px solid var(--line); border-radius:11px; background:var(--card); text-align:left; min-width:0; }
+.cards button:hover:not(:disabled) { border-color:var(--line2); background:var(--sel); }
+.cards b { font-weight:550; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.cards small { color:var(--faint); }
+.cards.rows { grid-template-columns:1fr; gap:4px; } .cards.rows button { padding:7px 12px; } .cards.rows small { display:none; }
+
+/* ---- Preview · Code · Changes, the way Lovable switches the right-hand side */
+#panel > header .modes { display:flex; flex:none; gap:1px; padding:2px; margin-right:4px; border-radius:9px; background:var(--sel); }
+.modes button { gap:5px; padding:3px 9px; border-radius:7px; font-size:12px; color:var(--dim); }
+.modes button.on { background:var(--card); color:var(--text); box-shadow:0 1px 3px #0003; }
+.modes svg { width:13px; height:13px; }
+#panel { container-type:inline-size; }
+@container (max-width:560px) { .modes button span { display:none; } }

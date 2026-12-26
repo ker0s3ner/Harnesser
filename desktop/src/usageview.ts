@@ -83,12 +83,7 @@ export async function usagePage(tab?: typeof view.tab) {
   const limits = () => {
     const now = Date.now() / 1000;
     const left = (s: number) => s >= 86_400 ? `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3600)}h` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-    // everything that is running low, soonest back first
-    const coming = installed().filter((p) => !view.hidden.has(p.key)).flatMap((p) => windows(p.key).map((w) => ({ p, w })))
-      .filter(({ w }) => w.used > 0 && w.resets > now).sort((a, b) => a.w.resets - b.w.resets);
-    const when = (at: number) => new Date(at * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
-    body.innerHTML = `<div class="page">${coming.length ? `<h3>Coming back</h3><div class="coming">${coming.map(({ p, w }) =>
-      `<div>${logo(p.key)}<span>${esc(p.label)} ${w.label === "session" ? "session" : "week"}</span><small>${Math.round((1 - w.used) * 100)}% left now</small><b>in ${left(w.resets - now)}</b><small>${when(w.resets)}</small></div>`).join("")}</div>` : ""}${installed().filter((p) => !p.local && !view.hidden.has(p.key)).map((p) => {
+    body.innerHTML = `<div class="page">${saved()}${installed().filter((p) => !p.local && !view.hidden.has(p.key)).map((p) => {
       const found = windows(p.key).map((w) => {
         const span = w.label === "session" ? 5 * 3600 : 7 * 86_400, reset = w.resets - now;
         // the white tick is where you would be if you spent the allowance evenly
@@ -98,22 +93,28 @@ export async function usagePage(tab?: typeof view.tab) {
           <div class="gauge"><u style="width:${free}%;background:${p.color}"></u>${pace === null ? "" : `<i style="left:${pace}%" title="Even pace"></i>`}${reset > 0 ? `<em>↻ ${left(reset)}</em>` : ""}</div></div>`;
       }).join("");
       const none = ["claude", "codex", "antigravity"].includes(p.key) ? "No answer yet. Press ↻ above, or check that you are signed in." : "This tool doesn't report its limits.";
-      return `<h3>${logo(p.key)} ${esc(p.label)}</h3>${found || `<p class="none">${none}</p>`}${saved(p.key)}`;
+      return `<h3>${logo(p.key)} ${esc(p.label)}</h3>${found || `<p class="none">${none}</p>`}`;
     }).join("") || '<p class="none">No assistants with limits.</p>'}
       <h3>When a limit resets</h3>
       ${([["resetNotice", "Tell me"], ["resumeQueue", "Send the message that ran out, and what was queued after it"]] as const).map(([key, text]) =>
         `<label class="check"><input type="checkbox" data-opt="${key}" ${state.settings[key] ? "checked" : ""}>${text}</label>`).join("")}</div>`;
   };
 
-  /** Resets you can spend. Codex can be asked; Claude's are used on its own website. */
-  const saved = (key: string) => {
-    if (key === "claude") return `<div class="resets"><span>Claude only lets a reset be used on its own site: Settings → Usage. It opens here, beside your chat.</span><button data-claude>Use a Claude reset</button></div>`;
-    if (key !== "codex") return "";
-    if (!resets.count) return `<div class="resets"><span>No saved resets.</span></div>`;
-    const expires = (at: number | null) => (at ? ` · expires in ${until(at)}` : "");
+  /** Resets you have been given and can spend, not the windows that come back by themselves.
+      Codex can be asked for them; Claude's can only be seen and used on its own website. */
+  const saved = () => {
+    const here = (key: string) => !view.hidden.has(key) && installed().some((p) => p.key === key);
+    const codex = here("codex"), claude = here("claude");
+    if (!codex && !claude) return "";
+    const expires = (at: number | null) => (at
+      ? `<small>Expires ${new Date(at * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })} · in ${until(at)}</small>` : "");
     const list = resets.list.length ? resets.list : [{ id: "", title: null, description: null, expiresAt: null }];
-    return `<div class="resets"><span><b>${resets.count}</b> saved reset${resets.count > 1 ? "s" : ""}</span></div>` +
-      list.map((r) => `<div class="resets"><span>${esc(r.title ?? "Limit reset")}${expires(r.expiresAt)}</span><button data-use="${esc(r.id)}">Use</button></div>`).join("");
+    const mine = codex && resets.count
+      ? list.map((r) => `<div class="reset">${logo("codex")}<span>${esc(r.title ?? "Limit reset")}${expires(r.expiresAt)}</span><button data-use="${esc(r.id)}">Use</button></div>`).join("")
+        + (resets.count > list.length ? `<p class="none">${resets.count} saved in all.</p>` : "")
+      : codex ? `<div class="noresets">${I.undo}<b>No resets right now</b><p>When you get one, it shows up here with its expiry date.</p></div>` : "";
+    const theirs = claude ? `<div class="resets"><span>Claude's resets only show on its own site: Settings → Usage.</span><button data-claude>Check Claude</button></div>` : "";
+    return `<h3>Resets</h3>${mine}${theirs}`;
   };
 
   const report = () => {

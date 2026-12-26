@@ -1,7 +1,7 @@
 import { invoke, uid } from "./api";
 import { FileChange } from "./diff";
 import { recall } from "./memory";
-import { PROVIDERS, Todo } from "./providers";
+import { CustomAgent, customAgents, foundPrograms, PROVIDERS, Todo, words } from "./providers";
 
 export type Msg = { role: "user" | "assistant" | "tool" | "thought" | "error" | "shell" | "note"; text: string; provider?: string; model?: string; at?: number; images?: string[];
   took?: number; changes?: FileChange[]; // on the user's message: how its reply went
@@ -12,6 +12,7 @@ export type Chat = {
   sessions: Record<string, string>; messages: Msg[]; updated: number; archived?: boolean; tokens?: number; cost?: number;
   pinned?: boolean; named?: "auto" | "user";
   settled?: boolean; unread?: boolean; noMemory?: boolean;
+  plan?: boolean; // plan first: read and propose, change nothing
   todos?: Todo[];
   allowed?: string[]; // what you let it do for as long as this chat lasts
   draft?: string; // typed, not yet sent
@@ -24,13 +25,15 @@ const DEFAULTS = {
   provider: "claude", disabled: [] as string[], models: {} as Record<string, string>,
   mode: "code" as "code" | "chat", yolo: false, memory: true, instructions: "",
   autoName: true, enterSends: true, showTools: true,
-  handoff: true, resumeQueue: true, fast: false, favorites: [] as string[], resetNotice: true, readNews: [] as string[], localFallback: false, localModel: "", localContext: 16384, memoryGenerate: false, settleDays: 3,
+  handoff: true, resumeQueue: true, fast: false, favorites: [] as string[], resetNotice: true, readNews: [] as string[], localFallback: false, localModel: "", localContext: 16384, memoryGenerate: true, memoryNotes: true, memoryAll: true, notesSeen: {} as Record<string, string>, settleDays: 3,
   termFontSize: 13, search: "https://duckduckgo.com/?q=", homepage: "",
+  remote: "off" as "off" | "local" | "tailscale" | "lan", // Harnesser Web
+  agents: [] as CustomAgent[], // your own, on top of the catalogue
   keys: {} as Record<string, string>, folded: {} as Record<string, boolean>,
   sidebar: true, onboarded: false, autoUpdate: true,
   paid: [] as string[], voiceLang: "", voiceWords: "", voiceTidy: true, sideWidth: 264, season: "auto" as "auto" | "spring" | "summer" | "autumn" | "winter" | "off",
   notify: true, toasts: true, confirmDelete: true, confirmTerminal: true, wrap: false, uiFont: "", monoFont: "", monoSize: 12.5,
-  projectOrder: "name" as "name" | "recent", hideNav: [] as string[], seenVersion: "",
+  projectOrder: "name" as "name" | "recent", organize: "project" as "project" | "activity", hideNav: [] as string[], seenVersion: "", recentPages: [] as string[],
   approvals: {} as Record<string, string[]>, // by folder: allowed from now on
   prices: [] as { model: string; as: string; input: number; output: number; read: number | null; write: number | null }[],bg: "none", bgColor: "#1f2a44", bgDim: 65, bgBlur: 0, glass: true, ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234", home: "",
 };
@@ -50,7 +53,7 @@ export const DEFAULT_SETTINGS = () => structuredClone(DEFAULTS) as Settings;
 export const ui = {} as {
   active(): string;
   show(chat: Chat): void; refresh(): void; modelPicker(chat: Chat, anchor?: Element): void; prefs(tab?: string): void;
-  browser(url?: string): void; agentBrowser(url?: string): Promise<string>; preview(html: string): void; file(path: string): void; sources(list: { url: string; title: string; site: string }[], images: { src: string; alt: string }[]): void; terminal(cwd: string, command?: string): void;
+  reference(path: string): void; browser(url?: string): void; agentBrowser(url?: string): Promise<string>; preview(source: string, lang?: string): void; file(path: string): void; sources(list: { url: string; title: string; site: string }[], images: { src: string; alt: string }[]): void; terminal(cwd: string, command?: string): void;
 };
 
 export const installed = () => Object.values(PROVIDERS).filter((p) => env.bins.includes(p.bin));
@@ -132,8 +135,23 @@ export async function removeNode(id: string) {
   save();
 }
 
+/** Tells the native side which programs of your own may be run, and notes which are there. */
+export async function lookForAgents() {
+  customAgents(state.settings.agents);
+  const own = state.settings.agents.map((a) => words(a.command)[0]).filter(Boolean);
+  const there = await invoke<string[]>("acp_allow", { programs: own });
+  Object.assign(env, await invoke("env_info"));
+  env.bins = [...new Set([...env.bins, ...there])];
+  foundPrograms(env.bins);
+  // a chat whose agent was removed moves to one that is here
+  const next = usable()[0]?.key ?? "claude";
+  for (const c of state.chats) if (!PROVIDERS[c.provider]) Object.assign(c, { provider: next, model: "", effort: "" });
+  if (!PROVIDERS[state.settings.provider]) state.settings.provider = next;
+}
+
 export async function load() {
   Object.assign(env, await invoke("env_info"));
+  foundPrograms(env.bins);
   nodes = (await read("workspace.json"))?.nodes ?? {};
   const mine = await read("desktop.json");
   if (mine) {
@@ -141,7 +159,10 @@ export async function load() {
     state.recent = mine.recent ?? [];
     state.limits = mine.limits ?? {};
     Object.assign(state.settings, mine.settings);
+    // learning from every chat became the default: switched on once for those who were here before
+    if (!mine.settings?.memoryAll) state.settings.memoryGenerate = true;
     for (const c of state.chats) c.kind ??= kindOf(c);
+    await lookForAgents();
     return;
   }
   await importTerminalChats();

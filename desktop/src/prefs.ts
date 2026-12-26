@@ -1,4 +1,5 @@
 // Preferences: tabs down the left, everything applies as you change it.
+import qrcode from "qrcode-generator";
 import { bindImportChats, IMPORT_CHATS } from "./importview";
 import { showWhatsNew } from "./whatsnew";
 import { invoke } from "./api";
@@ -6,7 +7,7 @@ import { redraw } from "./chat";
 import { I } from "./icons";
 import { esc } from "./md";
 import { ask, confirmBox, dialog } from "./menu";
-import { PROVIDERS } from "./providers";
+import { AGENTS, BUILT_IN, PROVIDERS, words as partsOf } from "./providers";
 import { checkForUpdates } from "./updates";
 import { trackerStatus } from "./pages";
 import { pickFolder, projectDialog } from "./projects";
@@ -17,9 +18,10 @@ import { facts } from "./memory";
 import { memoryView } from "./memoryview";
 import { SECRET } from "./topics";
 import { applyBackground, BACKGROUNDS, cssFor, hasPicture, setPicture } from "./background";
-import { DEFAULT_SETTINGS, editNodes, env, foldersOf, importTerminalChats, installed, nodes, save, shortPath, state, Settings, ui, usable } from "./state";
+import { DEFAULT_SETTINGS, editNodes, env, foldersOf, importTerminalChats, installed, nodes, save, shortPath, state, Settings, ui, usable, lookForAgents } from "./state";
 
 export const ACTIONS: Record<string, [string, string]> = {
+  palette: ["Search chats and commands", "mod+p"],
   new: ["New chat", "mod+n"], sidebar: ["Toggle sidebar", "mod+b"], panel: ["Toggle side panel", "mod+\\"],
   activity: ["Activity panel", "mod+shift+a"], changes: ["Changes", "mod+shift+d"], browser: ["Browser", "mod+shift+b"],
   files: ["Files", "mod+shift+f"], terminal: ["Terminal", "mod+j"], sidechat: ["Side chat", "mod+;"],
@@ -53,7 +55,8 @@ export const INSTALL: Record<string, [string, string]> = {
   claude: ["npm install -g @anthropic-ai/claude-code", "claude"], codex: ["npm install -g @openai/codex", "codex login"],
   gemini: ["npm install -g @google/gemini-cli", "gemini"], antigravity: ["curl -fsSL https://antigravity.google/cli/install.sh | bash", "agy"],
   opencode: ["npm install -g opencode-ai", "opencode auth login"], qwen: ["npm install -g @qwen-code/qwen-code", "qwen"],
-  ollama: ["https://ollama.com/download", "ollama list"], lmstudio: ["https://lmstudio.ai", "lms server start"],
+  ollama: ["https://ollama.com/download", "ollama list"], lmstudio: ["https://lmstudio.ai", "lms server start"], aider: ["uv tool install aider-chat", "aider"],
+  ...Object.fromEntries(Object.values(AGENTS).map((a) => [a.key, [a.install, a.signin] as [string, string]])),
 };
 const PASTE_PROMPT = "List everything you remember about me: who I am, my preferences, my projects, and corrections I've given you. One fact per line, no commentary. Leave out passwords, keys and other secrets.";
 
@@ -61,7 +64,7 @@ const GROUPS: [string, [string, string, string][]][] = [
   ["", [["general", "General", "gear"], ["appearance", "Appearance", "eye"], ["chat", "Chat", "chat"], ["shortcuts", "Keybindings", "tasks"]]],
   ["Agents", [["providers", "Providers", "shield"], ["models", "Models", "file"], ["voice", "Voice", "mic"], ["memory", "Memory", "memory"], ["rules", "Rules", "note"], ["permissions", "Permissions", "shield"], ["terminal", "Terminal", "terminal"], ["browser", "Browser", "globe"]]],
   ["Code", [["projects", "Projects", "folder"], ["source", "Source control", "branch"]]],
-  ["App", [["data", "Maintenance", "retry"], ["about", "About", "note"], ["archive", "Archive", "file"]]],
+  ["App", [["remote", "Phone & web", "globe"], ["data", "Maintenance", "retry"], ["about", "About", "note"], ["archive", "Archive", "file"]]],
 ];
 const TABS = GROUPS.flatMap(([, tabs]) => tabs);
 const FONTS = ["Helvetica Neue", "Avenir Next", "Verdana", "Georgia", "Segoe UI"], MONOS = ["SF Mono", "Menlo", "Monaco", "Courier New", "Consolas"];
@@ -96,6 +99,24 @@ export function reviewImport(found: HTMLElement, lines: { text: string; from: st
   });
 }
 
+/** Agents that could be added: how to get each, and a place for one of your own. */
+function moreAgents(): string {
+  const rest = Object.values(AGENTS).filter((a) => !a.custom && !installed().some((p) => p.key === a.key)).sort((a, b) => a.label.localeCompare(b.label));
+  return `<details class="more-agents"><summary>${rest.length} more agents you can install</summary>
+    <input id="agentfind" type="search" placeholder="Find an agent" spellcheck="false">
+    ${rest.map((a) => `<div class="row" data-agent="${esc(`${a.label} ${a.key}`.toLowerCase())}"><b>${esc(a.label)}</b><span class="grow"></span><button data-copy="${esc(a.install)}">Copy install ${a.install.startsWith("http") ? "link" : "command"}</button></div>`).join("")}</details>
+    <h3>Your own agent</h3><p class="none">Any command that speaks the Agent Client Protocol. It runs on this computer with your own access, so add only programs you trust.</p>
+    <div class="connect"><input id="agentname" placeholder="Name" spellcheck="false"><input id="agentcommand" placeholder="my-agent --acp" spellcheck="false" autocomplete="off"><button class="primary" id="addagent">Add</button></div>`;
+}
+
+/** The pairing link as a picture a phone camera can read. */
+function qr(text: string): string {
+  const code = qrcode(0, "M");
+  code.addData(text);
+  code.make();
+  return code.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
+}
+
 let openDialog: HTMLElement | null = null;
 
 export function preferences(tab = "general") {
@@ -112,7 +133,7 @@ export function preferences(tab = "general") {
   const words: Record<string, string> = { general: "start folder assistant notifications sidebar confirmations delete order", appearance: "theme accent font size wrap compact background wallpaper",
     chat: "name enter send tool calls", shortcuts: "keyboard shortcuts keys", providers: "claude codex gemini opencode ollama sign in model update", memory: "facts topics import remember forget",
     rules: "instructions", permissions: "bypass sandbox yolo", terminal: "text size", browser: "search engine home page", projects: "folders", source: "github gitlab token issues pull requests",
-    data: "export import delete chats chatgpt claude gemini codex", models: "ollama hugging face download gguf local", voice: "dictation microphone speech whisper language", about: "version updates", archive: "archived chats restore" };
+    data: "export import delete chats chatgpt claude gemini codex", remote: "phone android web browser remote tailscale qr pair", models: "ollama hugging face download gguf local", voice: "dictation microphone speech whisper language", about: "version updates", archive: "archived chats restore" };
   d.el.querySelector<HTMLInputElement>("nav input")!.addEventListener("input", (e) => {
     const q = (e.target as HTMLInputElement).value.trim().toLowerCase();
     d.el.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) => { b.hidden = !!q && !`${b.textContent} ${words[b.dataset.tab!]}`.toLowerCase().includes(q); });
@@ -144,6 +165,7 @@ export function preferences(tab = "general") {
       field("In-app notifications", "Show a note when another chat finishes while you're here.", toggle("toasts")) +
       `<h3>Sidebar</h3>` +
       [["prs", "Pull requests"], ["issues", "Issues"], ["tasks", "Tasks"], ["usage", "Usage"]].map(([k, l]) => field(`${l} button`, "In the bottom bar.", `<button class="switch ${s.hideNav.includes(k) ? "" : "on"}" data-nav="${k}"></button>`)).join("") +
+      field("Organize sessions", "By project, or one list by activity: what needs you first, running ones under Working.", select("organize", [["project", "By project"], ["activity", "By activity"]])) +
       field("Project order", "", select("projectOrder", [["name", "As created"], ["recent", "Last used"]])) +
       field("Settle sessions", "Coding sessions left alone this long move to Settled.", select("settleDays", [["0", "Never"], ["1", "After 1 day"], ["3", "After 3 days"], ["7", "After a week"]])) +
       `<h3>Confirmations</h3>` +
@@ -175,15 +197,25 @@ export function preferences(tab = "general") {
       field("Fall back to local models", "When every plan is spent, use a model on this computer. It is slower and less capable.", toggle("localFallback")) +
       field("Local model", "Used for the fallback.", `<select data-set="localModel"><option value="">First available</option></select>`) +
       field("Local model memory", "How much a local model can hold at once. More needs more RAM.", select("localContext", [["8192", "8k"], ["16384", "16k"], ["32768", "32k"], ["65536", "64k"]])) + `<h3>Assistants</h3>` +
-      Object.values(PROVIDERS).map((p) => {
+      Object.values(PROVIDERS).filter((p) => BUILT_IN.has(p.key) || AGENTS[p.key]?.custom || installed().includes(p)).map((p) => {
         const have = installed().includes(p), on = !s.disabled.includes(p.key);
         return `<div class="card" data-p="${p.key}"><div class="head"><i style="background:${p.color}"></i><b>${p.label}</b>
           <small>${have ? (p.local ? "On this computer" : "Installed") : "Not installed"}</small><span class="grow"></span>
           ${have ? `<button data-run="${esc(INSTALL[p.key][1])}">${p.local ? "Open terminal" : "Sign in"}</button><button class="switch ${on ? "on" : ""}" data-enable></button>`
                  : `<button data-copy="${esc(INSTALL[p.key][0])}">Copy install ${INSTALL[p.key][0].startsWith("http") ? "link" : "command"}</button>`}</div>
           ${have && on ? `<div class="field"><div><b>Default model</b></div><select data-model><option value="">Default</option></select></div>` : ""}
-          ${p.local ? `<div class="field"><div><b>Server address</b></div>${text(p.key as "ollama" | "lmstudio")}</div>` : ""}</div>`;
-      }).join("") + field("Updates", "Looks for newer versions of the tools and of Harnesser.", `<button id="check">Check for updates</button>`);
+          ${p.local ? `<div class="field"><div><b>Server address</b></div>${text(p.key as "ollama" | "lmstudio")}</div>` : ""}
+          ${AGENTS[p.key]?.custom ? `<div class="row"><code>${esc(s.agents.find((a) => a.key === p.key)?.command ?? "")}</code><span class="grow"></span><button data-unagent="${p.key}">Remove</button></div>` : ""}</div>`;
+      }).join("") + moreAgents() + field("Updates", "Looks for newer versions of the tools and of Harnesser.", `<button id="check">Check for updates</button>`);
+    if (name === "remote") {
+      const info = await invoke<{ on: boolean; url: string; link: string }>("remote_info").catch(() => ({ on: false, url: "", link: "" }));
+      html += `<p class="none">Read your chats, send messages and answer "may I?" from a phone or another browser. The work still happens on this computer, so it must be awake with Harnesser open.</p>` +
+        field("Who can reach it", "Tailscale is the one to use away from home: it is private and encrypted. On a local network the traffic is not encrypted, so only use it on a network you trust.",
+          select("remote", [["off", "Off"], ["tailscale", "My Tailscale devices"], ["lan", "Anyone on this network who has the link"], ["local", "This computer only"]])) +
+        `<p class="none" id="remote-status">${info.on ? "" : "Off."}</p>` +
+        (info.on ? `<div class="pairing"><div class="qr">${qr(info.link)}</div><div><p>Scan with your phone's camera, or open the link on the other device. Anyone with the link can use your assistants, so don't share it.</p>
+          <p><code>${esc(info.url)}</code></p><div class="row"><button data-copy="${esc(info.link)}">Copy link</button><button id="remote-forget">Unpair all devices</button></div></div></div>` : "");
+    }
     if (name === "chat") html +=
       field("Name chats automatically", "Claude, Codex, Ollama and LM Studio write a short title after the first reply. It uses a little of your allowance.", toggle("autoName")) +
       field("Enter sends", "Off: ⌘/Ctrl+Enter sends and Enter adds a line.", toggle("enterSends")) +
@@ -199,7 +231,7 @@ export function preferences(tab = "general") {
     if (name === "permissions") html +=
       field("Bypass permissions", "Assistants run commands and edit files without asking, and without a sandbox. Off: they may edit files in the chat's folder.", toggle("yolo")) +
       (Object.entries(state.settings.approvals).some(([, r]) => r.length) ? "<h3>Always allowed</h3>" + Object.entries(state.settings.approvals).flatMap(([folder, rules]) =>
-        rules.map((r, i) => field(`<code>${esc(r.replace(/^local:\w+:/, ""))}</code>`, esc(shortPath(folder)), `<button data-revoke="${i}" data-folder="${esc(folder)}">Remove</button>`))).join("")
+        rules.map((r, i) => field(`<code>${esc(r.replace(/^(local|acp):[\w-]+:/, ""))}</code>`, esc(shortPath(folder)), `<button data-revoke="${i}" data-folder="${esc(folder)}">Remove</button>`))).join("")
         : '<p class="none">Nothing is always allowed yet. You can choose that when an assistant asks.</p>');
     if (name === "terminal") html += field("Text size", "Applies to new terminals.", select("termFontSize", [["11", "11"], ["12", "12"], ["13", "13"], ["14", "14"], ["16", "16"]]));
     if (name === "browser") html +=
@@ -267,13 +299,43 @@ export function preferences(tab = "general") {
       catch (e) { el.textContent = String(e); el.disabled = false; }
     });
     on("[data-toggle]", "click", (el) => { const k = el.dataset.toggle as "yolo"; s[k] = !s[k]; el.classList.toggle("on", s[k]); changed(); });
-    on("[data-set]", "change", (el) => {
+    on('[data-set="remote"]', "change", async (el) => {
+      s.remote = el.value; changed();
+      try { await invoke("remote_set", { reach: s.remote }); show(name); }
+      catch (e) { s.remote = "off"; changed(); el.value = "off"; page.querySelector("#remote-status")!.textContent = String(e); page.querySelector(".pairing")?.remove(); }
+    });
+    on("#remote-forget", "click", async () => {
+      if (!(await confirmBox("Unpair all devices?", "Every phone and browser will need the new link.", "Unpair"))) return;
+      await invoke("remote_forget", { reach: s.remote }).catch(() => {});
+      show(name);
+    });
+    on('[data-set]:not([data-set="remote"])', "change", (el) => {
       const k = el.dataset.set as keyof Settings;
       (s as any)[k] = typeof s[k] === "number" ? +el.value : k === "instructions" ? el.value.slice(0, 8000) : el.value.trim();
       changed();
     });
     on("[data-run]", "click", (el) => { d.close(); ui.terminal(s.home || env.home, el.dataset.run); });
     on("[data-copy]", "click", (el) => { navigator.clipboard.writeText(el.dataset.copy); el.textContent = "Copied"; });
+    on("#addagent", "click", async (el) => {
+      const label = page.querySelector<HTMLInputElement>("#agentname")!.value.trim().slice(0, 40);
+      const command = page.querySelector<HTMLInputElement>("#agentcommand")!.value.trim();
+      if (!label || !partsOf(command).length) { el.textContent = "Fill in both"; return; }
+      const slug = "x-" + (label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "agent");
+      let key = slug;
+      for (let i = 2; s.agents.some((a) => a.key === key); i++) key = `${slug}-${i}`;
+      s.agents.push({ key, label, command });
+      await lookForAgents();
+      changed(); show(name);
+    });
+    on("[data-unagent]", "click", async (el) => {
+      s.agents = s.agents.filter((a) => a.key !== el.dataset.unagent);
+      await lookForAgents();
+      changed(); show(name);
+    });
+    on("#agentfind", "input", (el) => {
+      const q = el.value.trim().toLowerCase();
+      page.querySelectorAll<HTMLElement>("[data-agent]").forEach((row) => { row.hidden = !row.dataset.agent!.includes(q); });
+    });
     on("[data-enable]", "click", (el) => {
       const key = el.closest("[data-p]").dataset.p;
       s.disabled = s.disabled.includes(key) ? s.disabled.filter((k) => k !== key) : [...s.disabled, key];

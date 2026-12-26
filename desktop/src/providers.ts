@@ -1,4 +1,6 @@
 // Every backend: how to start it and how to read what it prints. No API keys: each tool uses its own sign-in.
+import { Agent, acpProvider } from "./acp";
+import catalog from "./acp-agents.json";
 import { Host, runAgent } from "./agent";
 import { invoke, onProc, uid } from "./api";
 
@@ -35,6 +37,7 @@ export type Turn = {
   host?: Host; // set in coding chats: local models then work as agents
   context?: number; // tokens a local model is given
   fast?: boolean; // the quicker, costlier tier, where there is one
+  plan?: boolean; // look and plan, change nothing (only where the tool can enforce it: see PLANS)
   allowed?: string[]; // rules you have already approved
   ask?(request: { tool: string; detail: string; why?: string; rules: string[] }): Promise<boolean>; // the tool may stop and ask
 };
@@ -47,6 +50,8 @@ export type Provider = {
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export { EFFORTS };
+/** Assistants that can be held to reading only, so "Plan first" is a promise and not a request. */
+export const PLANS = new Set(["claude", "codex"]);
 
 const short = (name: string, input: any): string => {
   for (const k of ["command", "file_path", "path", "pattern", "url", "query", "description"]) {
@@ -120,14 +125,15 @@ const claude: Provider = {
                   "--input-format", "stream-json"];
     if (t.model) args.push("--model", t.model);
     if (t.effort) args.push("--effort", t.effort);
-    args.push(...(t.yolo ? ["--dangerously-skip-permissions"] : ["--permission-mode", "acceptEdits"]));
+    args.push(...(t.plan ? ["--permission-mode", "plan"] : t.yolo ? ["--dangerously-skip-permissions"] : ["--permission-mode", "acceptEdits"]));
     if (t.session) args.push("--resume", t.session);
     if (t.oneShot) args.push("--tools", "", "--no-session-persistence");
     // newer models only keep a task list when asked for it; searching reads the web and changes nothing
     else {
-      args.push("--allowedTools", "TodoWrite", ...(t.yolo ? [] : ["WebSearch", ...(t.allowed ?? []).filter((r) => !r.startsWith("local:") && !r.startsWith("-"))]));
+      // planning gets no standing permissions, whatever you have allowed before
+      args.push("--allowedTools", "TodoWrite", ...(t.plan ? ["WebSearch"] : t.yolo ? [] : ["WebSearch", ...(t.allowed ?? []).filter((r) => !/^(local|acp):/.test(r) && !r.startsWith("-"))]));
       // what it may not do on its own, it asks about over the same pipe
-      if (!t.yolo && t.ask) args.push("--permission-prompt-tool", "stdio", "--disallowedTools", "AskUserQuestion");
+      if ((!t.yolo || t.plan) && t.ask) args.push("--permission-prompt-tool", "stdio", "--disallowedTools", t.plan ? "AskUserQuestion,ExitPlanMode" : "AskUserQuestion");
     }
     if (t.guide) args.push("--append-system-prompt", t.guide);
     const content = [
@@ -198,7 +204,7 @@ const codex: Provider = {
     if (t.model) args.push("-m", t.model);
     if (t.effort) args.push("-c", `model_reasoning_effort="${t.effort}"`);
     if (t.fast) args.push("-c", 'service_tier="fast"');
-    args.push(...(t.yolo ? ["--dangerously-bypass-approvals-and-sandbox"] : ["-c", `sandbox_mode="${t.oneShot ? "read-only" : "workspace-write"}"`]));
+    args.push(...(t.yolo && !t.plan ? ["--dangerously-bypass-approvals-and-sandbox"] : ["-c", `sandbox_mode="${t.oneShot || t.plan ? "read-only" : "workspace-write"}"`]));
     for (const i of t.images) args.push("-i", i.path);
     if (t.images.length) args.push("--");
     if (t.session) args.push(t.session);
@@ -406,5 +412,59 @@ function local(key: "ollama" | "lmstudio", label: string, color: string, bin: st
 const ollama = local("ollama", "Ollama", "#d9d9d9", "ollama");
 const lmstudio = local("lmstudio", "LM Studio", "#8b8fe8", "lms");
 
+/** Aider speaks no protocol: it is given one message and what it prints is the reply. */
+const aider: Provider = {
+  key: "aider", label: "Aider", bin: "aider", color: "#14b014", resumes: false,
+  async models() { return [["", "Default", []]]; },
+  run(t, emit) {
+    const id = uid();
+    const args = ["--message", withMemory(t), "--yes-always", "--no-pretty", "--no-stream", "--no-check-update", "--no-detect-urls",
+                  ...(t.yolo ? [] : ["--no-suggest-shell-commands"]), ...(t.model ? ["--model", t.model] : [])];
+    let got = false, stopped = false, stderr = "", over = () => {};
+    const done = new Promise<void>((resolve) => {
+      over = resolve;
+      onProc(id, (e) => {
+        if (stopped) return;
+        if (e.kind === "out") { got = true; emit({ kind: "text", text: e.data + "\n" }); }
+        else if (e.kind === "err") stderr = (stderr + e.data + "\n").slice(-1500);
+        else {
+          if (e.data !== "0" || !got) emit({ kind: "error", text: stderr.trim() || "Aider exited without a reply" });
+          resolve();
+        }
+      });
+      invoke("proc_start", { id, bin: "aider", args, stdin: "", cwd: t.cwd }).catch((err) => { emit({ kind: "error", text: String(err) }); resolve(); });
+    });
+    return { done, stop: () => { stopped = true; invoke("proc_kill", { id }); over(); } };
+  },
+};
+
 export const PROVIDERS: Record<string, Provider> =
-  Object.fromEntries([claude, codex, gemini, antigravity, opencode, ollama, qwen, lmstudio].map((p) => [p.key, p]));
+  Object.fromEntries([claude, codex, gemini, antigravity, opencode, ollama, qwen, lmstudio, aider].map((p) => [p.key, p]));
+/** The ones with their own adapter: always listed, installed or not. */
+export const BUILT_IN = new Set(Object.keys(PROVIDERS));
+
+/** Programs found on this computer (state.ts fills it in once they have been looked for). */
+let found: string[] = [];
+export const foundPrograms = (bins: string[]) => { found = bins; };
+
+const HUES = ["#e0699b", "#5ab0d6", "#c9a227", "#7fbf6a", "#b58ad9", "#e08a54", "#4fb8a8", "#8fa0e8"];
+const register = (a: Agent, at: number) => {
+  PROVIDERS[a.key] = acpProvider(a, () => a.bins.find((b) => found.includes(b)) ?? a.bins[0], HUES[at % HUES.length], { clip, detailOf });
+  AGENTS[a.key] = a;
+};
+/** Every agent reached over the Agent Client Protocol, by key. */
+export const AGENTS: Record<string, Agent> = {};
+(catalog as unknown as Agent[]).forEach(register);
+
+/** `"/opt/my agent/bin" --acp` as its parts. */
+export const words = (command: string) => [...command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+
+export type CustomAgent = { key: string; label: string; command: string };
+/** Agents of your own, on top of the catalogue: any command that speaks the protocol. */
+export function customAgents(list: CustomAgent[]) {
+  for (const key of Object.keys(AGENTS)) if (AGENTS[key].custom) { delete AGENTS[key]; delete PROVIDERS[key]; }
+  list.forEach((c, i) => {
+    const [bin, ...args] = words(c.command);
+    if (bin && c.key.startsWith("x-")) register({ key: c.key, label: c.label, bins: [bin], args, install: "", signin: bin, custom: true }, i + 3);
+  });
+}

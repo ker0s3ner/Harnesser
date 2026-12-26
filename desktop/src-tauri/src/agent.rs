@@ -36,6 +36,81 @@ pub fn agent_read(root: String, path: String) -> Result<String, String> {
     fs::read_to_string(full).map_err(|_| format!("{path} is not a text file"))
 }
 
+/// A picture or other file from the folder, as base64, for the editor to show.
+#[tauri::command]
+pub fn agent_bytes(root: String, path: String) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let full = inside(&root, &path)?;
+    let meta = fs::metadata(&full).map_err(|_| format!("{path} does not exist"))?;
+    if !meta.is_file() { return Err(format!("{path} is not a file")); }
+    if meta.len() > 50_000_000 { return Err(format!("{path} is too large to show")); }
+    fs::read(full).map(|b| STANDARD.encode(b)).map_err(|e| e.to_string())
+}
+
+/// Kinds of file that are safe to hand to their own app: none of them runs when opened.
+const DOCUMENTS: &[&str] = &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "csv", "tsv",
+    "pages", "numbers", "key", "epub", "txt", "md", "png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff", "mp3", "wav", "m4a", "mp4", "mov"];
+
+/// Opens a document in the app the system uses for it, or with `reveal` shows any file in its folder.
+#[tauri::command]
+pub fn agent_open(root: String, path: String, reveal: bool) -> Result<(), String> {
+    let full = inside(&root, &path)?;
+    let ext = full.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !reveal && !DOCUMENTS.contains(&ext.as_str()) { return Err("only documents and media are opened from here".into()); }
+    let mut command = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("/usr/bin/open");
+        if reveal { c.arg("-R"); }
+        c.arg(&full);
+        c
+    } else {
+        let mut c = std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" });
+        c.arg(if reveal { full.parent().unwrap_or(&full) } else { &full });
+        c
+    };
+    command.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// What macOS Quick Look would show for a file, as a PNG: for formats the app can't draw itself.
+#[tauri::command]
+pub async fn agent_thumbnail(root: String, path: String) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let full = inside(&root, &path)?;
+    if !cfg!(target_os = "macos") || !full.is_file() { return Err("no preview".into()); }
+    let out = std::env::temp_dir().join(format!("harnesser-look-{}-{:?}", std::process::id(), std::thread::current().id()));
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let made = tokio::time::timeout(std::time::Duration::from_secs(20),
+        tokio::process::Command::new("/usr/bin/qlmanage").args(["-t", "-s", "1600", "-o"]).arg(&out).arg(&full).kill_on_drop(true).output()).await;
+    let png = full.file_name().map(|n| out.join(format!("{}.png", n.to_string_lossy())));
+    let bytes = png.and_then(|p| fs::read(p).ok());
+    let _ = fs::remove_dir_all(&out);
+    made.map_err(|_| "Quick Look took too long".to_string())?.map_err(|e| e.to_string())?;
+    bytes.map(|b| STANDARD.encode(b)).ok_or_else(|| "no preview".into())
+}
+
+/// A copy of one of the folder's files in Downloads, never over one already there.
+#[tauri::command]
+pub fn agent_export(app: tauri::AppHandle, root: String, path: String) -> Result<String, String> {
+    use tauri::Manager;
+    let from = inside(&root, &path)?;
+    if !from.is_file() { return Err(format!("{path} is not a file")); }
+    copy_new(&from, &app.path().download_dir().map_err(|e| e.to_string())?)
+}
+
+fn copy_new(from: &Path, dir: &Path) -> Result<String, String> {
+    let name = from.file_name().ok_or("no file name")?.to_string_lossy().into_owned();
+    let (stem, ext) = match name.rfind('.') { Some(i) if i > 0 => name.split_at(i), _ => (name.as_str(), "") };
+    let mut source = fs::File::open(from).map_err(|e| e.to_string())?;
+    for n in 1..1000 {
+        let to = dir.join(if n == 1 { name.clone() } else { format!("{stem} ({n}){ext}") });
+        match fs::OpenOptions::new().write(true).create_new(true).open(&to) {
+            Ok(mut out) => return std::io::copy(&mut source, &mut out).map(|_| to.display().to_string()).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("too many copies of that file".into())
+}
+
 #[tauri::command]
 pub fn agent_write(root: String, path: String, content: String) -> Result<(), String> {
     let full = inside(&root, &path)?;
@@ -124,5 +199,20 @@ mod tests {
             assert!(agent_write(r.clone(), "dangling".into(), "x".into()).is_err());
         }
         fs::remove_dir_all(tmp).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    #[test]
+    fn copies_never_replace() {
+        let dir = std::env::temp_dir().join(format!("hx-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("a.txt");
+        std::fs::write(&from, "hi").unwrap();
+        let to = super::copy_new(&from, &dir).unwrap();
+        assert!(to.ends_with("a (2).txt"), "{to}");
+        assert_eq!(std::fs::read_to_string(to).unwrap(), "hi");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

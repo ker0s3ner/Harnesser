@@ -39,7 +39,9 @@ export function runLine(m: Mentionable): string {
     case "opencode": return `opencode run -m ${id} "<task>"`;
     case "qwen": return `qwen -m ${id} --approval-mode auto-edit "<task>"`;
     case "lmstudio": return `lms chat ${id} -p "<task>"`;
-    default: return `ollama run ${id} "<task>"`;
+    case "ollama": return `ollama run ${id} "<task>"`;
+    case "aider": return `aider --yes-always --model ${id} --message "<task>"`;
+    default: return `# ${m.provider} cannot be run for one task from a shell`;
   }
 }
 

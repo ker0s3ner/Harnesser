@@ -7,7 +7,9 @@ const TYPES: Record<string, [string, string]> = {
   ts: ["TS", "#3178c6"], js: ["JS", "#c9a227"], mjs: ["JS", "#c9a227"], rs: ["RS", "#c4622d"], py: ["PY", "#3b77a8"], go: ["GO", "#1f97b8"],
   swift: ["SW", "#e05a3a"], kt: ["KT", "#8a5cf6"], java: ["JV", "#b0703a"], c: ["C", "#5c6bc0"], h: ["H", "#7a68b5"], cpp: ["C+", "#4f64c4"],
   css: ["#", "#7a5bd0"], html: ["<>", "#d9622b"], json: ["{}", "#8a8f3c"], toml: ["TM", "#9a6a3a"], yml: ["YM", "#b0536a"], yaml: ["YM", "#b0536a"],
-  md: ["MD", "#4f7f8f"], sh: ["$_", "#4b9a5f"], sql: ["DB", "#a2659a"], lua: ["LU", "#4252b8"], rb: ["RB", "#c0433f"], lean: ["L∃", "#2f8f7f"],
+  md: ["MD", "#4f7f8f"], xlsx: ["XL", "#1d7a46"], xlsm: ["XL", "#1d7a46"], ods: ["XL", "#1d7a46"], csv: ["CSV", "#1d7a46"], tsv: ["TSV", "#1d7a46"],
+  docx: ["W", "#2b5797"], odt: ["W", "#2b5797"], doc: ["W", "#2b5797"], rtf: ["W", "#2b5797"], pptx: ["P", "#c4502f"], odp: ["P", "#c4502f"], ppt: ["P", "#c4502f"], pdf: ["PDF", "#c0433f"],
+  pages: ["Pg", "#d98a2b"], numbers: ["Nb", "#2f9e57"], ipynb: ["NB", "#e07b39"], svg: ["SVG", "#b07a2a"], png: ["IMG", "#6a7f9a"], jpg: ["IMG", "#6a7f9a"], zip: ["ZIP", "#7b7a83"], sh: ["$_", "#4b9a5f"], sql: ["DB", "#a2659a"], lua: ["LU", "#4252b8"], rb: ["RB", "#c0433f"], lean: ["L∃", "#2f8f7f"],
 };
 const ATOM = '<svg class="ficon" viewBox="0 0 16 16" fill="none" stroke="#4bb8d8" stroke-width="1.1"><ellipse cx="8" cy="8" rx="7" ry="2.7"/><ellipse cx="8" cy="8" rx="7" ry="2.7" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.7" transform="rotate(120 8 8)"/><circle cx="8" cy="8" r="1.4" fill="#4bb8d8"/></svg>';
 const CUBE = '<svg class="ficon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 1.5 14 5v6l-6 3.5L2 11V5zM2 5l6 3.5L14 5M8 8.5v6"/></svg>';

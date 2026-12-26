@@ -71,7 +71,7 @@ pub fn chat_log(id: String, text: String) -> Result<(), String> {
 #[derive(Serialize)]
 pub struct Found { source: &'static str, path: String, text: String }
 
-/// Instruction and memory files other assistants keep on this computer. Nothing is imported until the user picks.
+/// Instruction and memory files other assistants keep on this computer. Read by the manual import and by memory sync (memory.ts).
 #[tauri::command]
 pub fn import_scan() -> Vec<Found> {
     let h = home();

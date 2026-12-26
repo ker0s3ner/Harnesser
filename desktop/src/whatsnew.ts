@@ -8,6 +8,20 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.1.0", groups: [
+    ["New", [
+      "Some 40 more agents over the Agent Client Protocol, including GitHub Copilot, Cursor, Grok Build, Kiro, goose, Amp and Droid, plus Aider and any agent of your own.",
+      "Harnesser Web: read your chats, send messages and allow or deny requests from a phone or browser. Turn it on in Settings → Phone & web.",
+      "An Android app for Harnesser Web.",
+      "Organize sessions by project or by activity: what needs you first, running ones under Working.",
+      "A status line above the message box says whether the assistant is working, waiting for you, stopped or done.",
+      "Switch and create branches, commit, push, open pull requests and start a chat in its own worktree.",
+      "Plan first: Claude and Codex read and propose before they change anything.",
+      "Spreadsheets, documents, slides, PDFs, notebooks, media and Claude artifacts open in the app.",
+      "⌘P searches every chat and command.",
+      "Preview finds your running dev server and shows it at phone or tablet width.",
+    ]],
+  ] },
   { version: "1.0.0", groups: [
     ["New", [
       "Claude asks in the chat before it runs something: allow it once, for that chat, or always in that folder.",

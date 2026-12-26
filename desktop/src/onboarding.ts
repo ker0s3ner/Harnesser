@@ -6,7 +6,7 @@ import { I } from "./icons";
 import { esc } from "./md";
 import { applyLook, INSTALL, reviewImport } from "./prefs";
 import { folderName, pickFolder } from "./projects";
-import { PROVIDERS } from "./providers";
+import { BUILT_IN, PROVIDERS } from "./providers";
 import { addNode, env, installed, newChat, nodes, save, shortPath, state, ui, usable } from "./state";
 import { facts } from "./memory";
 
@@ -56,7 +56,7 @@ export function onboarding() {
   };
 
   const assistants = async () => {
-    const all = Object.values(PROVIDERS);
+    const all = Object.values(PROVIDERS).filter((p) => BUILT_IN.has(p.key) || installed().includes(p));
     page.innerHTML = `<h1>Your assistants</h1><p>Harnesser runs the tools already on this computer, each with its own sign-in. No API keys.</p>
       <div class="rows-list">${all.map((p) => {
         const have = installed().includes(p);

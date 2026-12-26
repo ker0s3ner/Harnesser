@@ -12,7 +12,10 @@ export const isSpent = (key: string) => !!exhausted(key) || (refused.get(key) ??
 
 const candidates = (): Candidate[] => {
   const have = new Set(usable().map((p) => p.key));
-  return ORDER.filter((k) => have.has(k)).map((key) => ({ key, local: !!PROVIDERS[key].local, spent: isSpent(key),
+  // other agents are only handed work once you have used them yourself
+  const others = [...new Set(state.recent.map(([p]) => p))].filter((k) => !ORDER.includes(k));
+  const order = [...ORDER.slice(0, -2), ...others, ...ORDER.slice(-2)];
+  return order.filter((k) => have.has(k)).map((key) => ({ key, local: !!PROVIDERS[key].local, spent: isSpent(key),
     left: windows(key).length ? 1 - Math.max(...windows(key).map((w) => w.used)) : 0.5 }));
 };
 

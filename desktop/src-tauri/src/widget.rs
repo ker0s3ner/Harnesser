@@ -6,6 +6,8 @@ use tauri::{http, Manager};
 const RULES: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
                      img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'";
 const KEPT: usize = 200;
+/// A React artifact carries its libraries with it, so pages are bounded by total size as well as number.
+const ROOM: usize = 40_000_000;
 
 #[derive(Default)]
 pub struct Widgets(Mutex<VecDeque<(String, String)>>);
@@ -18,7 +20,7 @@ impl Widgets {
         let mut all = self.0.lock().unwrap();
         all.retain(|(k, _)| *k != id);
         all.push_back((id.clone(), html));
-        while all.len() > KEPT { all.pop_front(); }
+        while all.len() > KEPT || (all.len() > 1 && all.iter().map(|(_, v)| v.len()).sum::<usize>() > ROOM) { all.pop_front(); }
         id
     }
 
@@ -29,7 +31,7 @@ impl Widgets {
 
 #[tauri::command]
 pub fn widget_put(store: tauri::State<Widgets>, html: String) -> Result<String, String> {
-    if html.len() > 2_000_000 { return Err("too large".into()); }
+    if html.len() > 6_000_000 { return Err("too large".into()); }
     let id = store.put(html);
     // Windows' webview reaches app schemes through a made-up http host
     Ok(if cfg!(windows) { format!("http://widget.localhost/{id}") } else { format!("widget://localhost/{id}") })

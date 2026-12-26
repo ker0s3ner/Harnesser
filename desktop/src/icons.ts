@@ -40,6 +40,7 @@ export const I = {
   side: svg('<path d="M14 10a6 6 0 0 1-8.700 5.3L2 16l.8-3A6 6 0 1 1 14 10z"/><path d="M16 9a6 6 0 0 1 5.200 9l.8 3-3.300-.8A6 6 0 0 1 10 18"/>'),
   tasks: svg('<path d="M9 7l-5 5 5 5 5-5zM15 7l5 5-5 5"/>'),
   copy: svg('<rect x="8" y="8" width="11" height="12" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>'),
+  undo: svg('<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4"/>'),
   retry: svg('<path d="M20 12a8 8 0 1 1-2.500-5.800M20 4v4h-4"/>'),
   prefs: svg('<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'),
   shield: svg('<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>'),

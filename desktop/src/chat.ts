@@ -14,12 +14,15 @@ import { chipCards, chips } from "./chips";
 import { attach, blocked, command, expand, paint, prepare } from "./mention";
 import { logo } from "./logo";
 import { cite, hoverCards, Source } from "./sources";
-import { Ev, PROVIDERS, Turn } from "./providers";
-import { buddy, walker, walkerFrames } from "./buddies";
+import { Ev, PLANS, PROVIDERS, Turn } from "./providers";
+import { buddy } from "./buddies";
+import { Act, strip } from "./strip";
+import { branchMenu, readRepo, Repo } from "./repo";
 import { cap, effortsFor, fullName, loadCatalog, modelName } from "./picker";
 import { asset } from "./asset";
 import { giftsHtml } from "./gifts";
 import { changesCard, fillDiff, parsePatch } from "./diff";
+import { documentCards, madeCard } from "./made";
 import { lasted, replies, summary } from "./turns";
 import { exhausted, refreshCodex, until, windows } from "./usage";
 import { enqueue, Queued, queueOf, take, waiting } from "./queue";
@@ -61,6 +64,8 @@ const GUIDE = [
   "A command that takes minutes is fine: run it in the foreground with a long timeout and wait for it. Anything left in the background stops when your reply ends.",
   "To show a website or an .html file, run `open <address or file>`: it opens in Harnesser's own browser. Never start another browser.",
   "Diagrams: a ```mermaid block is drawn as one.",
+  "Harnesser shows files itself: spreadsheets (xlsx, csv), documents (docx, pdf, md), slides (pptx), notebooks, pictures and media. When you make one, name its path in backticks; `open <file>` shows it at once.",
+  "A self-contained React component (.jsx or .tsx file, default export; react, recharts, lucide-react and Tailwind only) or an .html or .svg file is run and shown, like an artifact.",
   "When something is clearer to use than to read (a calculator, a simulation, an interactive picture), write a ```widget block: one self-contained HTML fragment with its own <style> and <script>. It runs in place, with no network and no outside files; keep it under 600px tall and use the colours var(--text), var(--dim), var(--card), var(--line2), var(--accent).",
   "To illustrate, you may embed ![description](https://upload.wikimedia.org/...) images, only with addresses you actually found.",
 ].join("\n");
@@ -107,18 +112,19 @@ function sync(box: HTMLElement, parts: Part[]) {
 export class ChatView {
   opened = new Set<string>(); // rows, folds and long messages the reader has unfolded
   column = document.createElement("div"); tick = 0; search!: ReturnType<typeof finder>;
-  log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; queued = false; stuck = true; landed = false; branch = ""; shown = -1;
+  log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; queued = false; stuck = true; landed = false; repo: Repo | null = null; shown = -1;
+  strip = strip((act, anchor) => void this.act(act, anchor));
   el = document.createElement("div");
 
   constructor(public chat: Chat) {
     this.el.className = "chat";
     this.el.innerHTML = `<div class="stage"><div class="log"></div><nav class="minimap" hidden></nav></div>
       <div class="hero"><div class="mark"><img src="${asset("mark.png")}" alt=""></div><h1></h1>${giftsHtml()}</div>
-      <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="queue" hidden></div><div class="approval" hidden></div><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
+      <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="queue" hidden></div><div class="approval" hidden></div><div class="composer"><div class="heard" hidden></div><div class="chips"></div>
         <div class="typing"><div class="mirror" aria-hidden="true"></div><textarea rows="1"></textarea></div><div class="warn" hidden></div>
         <div class="row status">
           <button class="icon" data-a="attach" title="Add images, or turn memory off">${I.plus}</button>
-          <button data-a="folder" class="folder"></button><button data-a="branch" class="branch" hidden></button>
+          <button data-a="folder" class="folder"></button>
           <button data-a="yolo" class="yolo"></button><span class="grow"></span>
           <span class="context" hidden></span>
           <button data-a="memory" class="nomemory" title="This chat neither reads nor adds to memory" hidden>Memory off</button><button class="meter" data-a="limits"></button><button data-a="model" class="model"></button>
@@ -126,6 +132,7 @@ export class ChatView {
         </div></div></div>
       <input type="file" accept="image/*" multiple hidden />`;
     this.log = this.el.querySelector(".log")!;
+    this.el.querySelector(".composer")!.before(this.strip.el);
     this.column.className = "column";
     this.search = finder(this.log);
     this.input = this.el.querySelector("textarea")!;
@@ -180,9 +187,16 @@ export class ChatView {
       if (a === "limits") dispatchEvent(new Event("limits"));
       if (a === "mic") void this.mic();
       if (a === "model") ui.modelPicker(this.chat, b!);
-      if (a === "yolo") { state.settings.yolo = !state.settings.yolo; save(); redraw(); }
+      if (a === "yolo") {
+        const set = (plan: boolean, yolo = state.settings.yolo) => { this.chat.plan = plan; state.settings.yolo = yolo; save(); redraw(); };
+        const plans = PLANS.has(this.chat.provider), planning = plans && !!this.chat.plan;
+        menuAt(b!, [
+          { label: "Ask first", hint: "Edits files here, asks for the rest", checked: !planning && !state.settings.yolo, run: () => set(false, false) },
+          { label: "Plan first", hint: plans ? "Reads and proposes, changes nothing" : "Claude and Codex only", checked: planning, disabled: !plans, run: () => set(true) },
+          { label: "Bypass", hint: "Never asks", checked: !planning && state.settings.yolo, run: () => set(false, true) },
+        ]);
+      }
       if (a === "folder") menuAt(b!, this.folderItems());
-      if (a === "branch") navigator.clipboard.writeText(this.branch);
       if (a === "send") running.has(this.chat.id) && !this.input.value && !this.files.length ? running.get(this.chat.id)!.stop() : this.send();
     };
     this.el.querySelector(".dock")!.addEventListener("click", controls);
@@ -264,7 +278,7 @@ export class ChatView {
 
   fill(box: HTMLDetailsElement) { fillDiff(box, this.chat.messages[+box.dataset.turn!]?.changes?.[+box.dataset.file!]); }
 
-  destroy() { views.delete(this); clearInterval(this.tick); this.el.remove(); }
+  destroy() { views.delete(this); clearInterval(this.tick); this.strip.stop(); this.el.remove(); }
   focus() { this.input.focus(); }
 
   below() { return this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight; }
@@ -346,8 +360,31 @@ export class ChatView {
   }
 
   async refreshBranch() {
-    this.branch = await git(this.chat.cwd, "rev-parse", "--abbrev-ref", "HEAD").then((s) => s.trim()).catch(() => "");
+    const cwd = this.chat.cwd, repo = this.chat.kind === "code" ? await readRepo(cwd) : null;
+    if (cwd !== this.chat.cwd) return; // moved while git was looking
+    this.repo = repo;
     this.status();
+  }
+
+  /** A button on the line above the message box. */
+  async act(act: Act | "branch" | "changes", anchor: Element) {
+    const chat = this.chat, say = (prompt: string) => { if (!running.has(chat.id)) void turn(chat, prompt); };
+    const review = () => dispatchEvent(new CustomEvent("review", { detail: chat.id }));
+    if (act === "stop") running.get(chat.id)?.stop();
+    if (act === "continue") say("Continue where you left off. Check the current state of the files before redoing anything.");
+    if (act === "retry") {
+      const last = [...chat.messages].reverse().find((m) => m.role === "user");
+      if (last) say(last.text);
+    }
+    if (act === "model") ui.modelPicker(chat, anchor);
+    if (act === "answer") this.el.querySelector<HTMLElement>(".approval button.primary")?.focus();
+    if (act === "review" || act === "changes") review();
+    if (act === "build") { chat.plan = false; save(); say("Go ahead and build the plan."); }
+    if (act === "commit") say("Commit the current changes with a clear, accurate commit message. Do not push.");
+    if (act === "branch" && this.repo) {
+      menuAt(anchor, await branchMenu(chat, this.repo, { changed: () => { void this.refreshBranch(); ui.refresh(); }, say, review,
+        run: (command) => { if (!running.has(chat.id)) dispatch(chat, { text: "!" + command, files: [] }); } }));
+    }
   }
 
   fit() {
@@ -360,14 +397,24 @@ export class ChatView {
     if (draft !== this.chat.draft) { this.chat.draft = draft; save(); }
   }
 
+  /** A file's path, typed where the cursor is. */
+  reference(path: string) {
+    const short = path.startsWith(this.chat.cwd + "/") ? path.slice(this.chat.cwd.length + 1) : path;
+    this.type(/\s/.test(short) ? `"${short}" ` : short + " ");
+  }
+
+  private type(text: string) {
+    const at = this.input.selectionStart, before = this.input.value.slice(0, at);
+    this.input.setRangeText((before && !/\s$/.test(before) ? " " : "") + text, at, this.input.selectionEnd, "end");
+    this.fit();
+    this.focus();
+  }
+
   mic() {
     const note = this.el.querySelector<HTMLElement>(".heard")!;
     let timer = 0;
     return dictate(this.el.querySelector<HTMLElement>(".mic")!, (text) => {
-      const at = this.input.selectionStart, before = this.input.value.slice(0, at);
-      this.input.setRangeText((before && !/\s$/.test(before) ? " " : "") + text, at, this.input.selectionEnd, "end");
-      this.fit();
-      this.focus();
+      this.type(text);
     }, (s) => {
       clearTimeout(timer);
       note.textContent = s;
@@ -482,6 +529,11 @@ export class ChatView {
     });
 
     const last = spoken[spoken.length - 1];
+    if (!live) {
+      const wrote = list.filter(([m]) => m.role === "tool" && !m.failed).map(([m]) => m.text);
+      const said = spoken.map(([m]) => m.text).join("\n");
+      parts.push({ key: "made", sig: `${wrote.length}:${said.length}`, build: () => madeCard(wrote, said, this.chat.cwd, ui.file) });
+    }
     if (changed.length && !live) {
       const turnAt = this.chat.messages.indexOf(asked!);
       parts.push({ key: "changes", sig: `${turnAt}:${changed.length}`, build: () => node(changesCard(changed, turnAt)) });
@@ -502,6 +554,7 @@ export class ChatView {
     const el = node(`<div class="prose">${render(text)}</div>`);
     const actions: Actions = { preview: ui.preview, run: this.chat.kind === "code" ? (command) => ui.terminal(this.chat.cwd, command) : undefined };
     decorate(el, actions);
+    documentCards(el);
     chips(el);
     const list = cite(el);
     if (list.length) el.dataset.sources = JSON.stringify(list);
@@ -560,6 +613,7 @@ export class ChatView {
     if (!run || !box) return;
     box.querySelector("span")!.textContent = `${run.phase ?? "Working"}…`;
     box.querySelector("time")!.textContent = working(run.since);
+    this.status();
   }
 
   /** Redraw at most once a frame while text streams in. */
@@ -578,11 +632,11 @@ export class ChatView {
     q(".nomemory").hidden = !c.noMemory;
     // the box wears the thinking level, and the visitor is whoever you're talking to
     q(".composer").dataset.effort = effortsFor(c.provider, c.model).length ? c.effort : "";
-    const pet = q(".cat");
-    if (pet.dataset.who !== c.provider) { pet.dataset.who = c.provider; pet.firstElementChild!.innerHTML = walkerFrames(c.provider); }
-    put(q(".yolo"), `${I.shield}<span>${state.settings.yolo ? "Bypass" : "Ask first"}</span>`);
-    q(".yolo").title = state.settings.yolo ? "Runs commands and edits without asking" : "May edit files in this folder only";
-    q(".yolo").classList.toggle("on", state.settings.yolo);
+    const planning = !!c.plan && PLANS.has(c.provider), bypass = !planning && state.settings.yolo;
+    put(q(".yolo"), `${I.shield}<span>${planning ? "Plan first" : bypass ? "Bypass" : "Ask first"}</span>`);
+    q(".yolo").title = planning ? "Reads and proposes, changes nothing" : bypass ? "Runs commands and edits without asking" : "May edit files in this folder only";
+    q(".yolo").classList.toggle("on", bypass);
+    q(".yolo").classList.toggle("planning", planning);
     const code = c.kind === "code";
     q(".yolo").hidden = !code;
     put(q(".folder"), `${I.folder} ${esc(c.cwd.split(/[/\\]/).filter(Boolean).pop() ?? "/")}`);
@@ -594,8 +648,7 @@ export class ChatView {
       : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
     const run = running.get(c.id);
     this.input.placeholder = run ? (run.input ? "Type to answer a running command…" : "Queue your next message…") : fresh ? (code ? "What do you want to build?" : "How can I help?") : "Reply, or !command to run it in your shell";
-    q(".branch").hidden = !code || !this.branch;
-    put(q(".branch"), `${I.branch} ${esc(this.branch)}`);
+    this.strip.draw(c, run, !!this.input.value || !!this.files.length, this.repo);
     const busy = !!run && !this.input.value && !this.files.length;
     const warn = blocked(c, this.input.value);
     q(".warn").textContent = warn;
@@ -645,6 +698,13 @@ function dispatch(chat: Chat, { text, files }: Queued) {
   views.forEach((v) => v.chat.id === chat.id && requestAnimationFrame(() => { v.landed = v.stuck = true; v.log.scrollTop = v.log.scrollHeight; }));
   if (text.startsWith("!")) shell(chat, text.slice(1).trim());
   else void turn(chat, text || "Describe the attached image.", files);
+}
+
+/** A message from your phone or another browser. No `!command`: that stays at this computer. */
+export function post(chat: Chat, text: string) {
+  if (text.startsWith("!")) throw new Error("Shell commands can only be run at the computer");
+  if (running.has(chat.id)) { enqueue(chat.id, { text, files: [] }); changed(chat); }
+  else dispatch(chat, { text, files: [] });
 }
 
 /** Sends the next queued message, if the chat is free. */
@@ -748,7 +808,7 @@ function announce(chat: Chat, what: string) {
 function approve(chat: Chat, request: { tool: string; detail: string; why?: string; rules: string[] }): Promise<boolean> {
   if (request.rules.length && request.rules.every((r) => granted(chat).includes(r))) return Promise.resolve(true);
   announce(chat, "Waiting for you");
-  return ask(chat, { id: uid(), who: PROVIDERS[chat.provider].label, ...request }, () => changed(chat));
+  return ask(chat, { id: uid(), who: PROVIDERS[chat.provider].label, ...request }, () => { changed(chat); ui.refresh(); });
 }
 
 const hostFor = (chat: Chat): Host => ({
@@ -848,7 +908,7 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
       failed = false;
       reply = null;
       const proc = provider.run({ prompt: send, model, effort: chat.effort, session, cwd: chat.cwd, yolo: chat.kind === "code" && state.settings.yolo, guide: GUIDE,
-                                  memory, images, urls: state.settings, fast: state.settings.fast, context: state.settings.localContext,
+                                  memory, images, urls: state.settings, fast: state.settings.fast, plan: chat.kind === "code" && !!chat.plan, context: state.settings.localContext,
                                   host: chat.kind === "code" ? hostFor(chat) : undefined,
                                   allowed: granted(chat), ask: (r) => approve(chat, r) }, emit);
       stop = proc.stop;

@@ -3,7 +3,7 @@ import { I } from "./icons";
 import { buddy } from "./buddies";
 import { dialog } from "./menu";
 import { esc } from "./md";
-import { CLAUDE_MODELS, EFFORTS, Model, PROVIDERS } from "./providers";
+import { CLAUDE_MODELS, EFFORTS, Model, PROVIDERS, PLANS } from "./providers";
 import { Chat, env, installed, save, state, ui, usable } from "./state";
 import { exhausted, refreshUsage } from "./usage";
 
@@ -28,8 +28,16 @@ export const loadCatalog = () => (catalog ??= Promise.all(installed().map(async 
   waiting.delete(p.key);
   watchers.forEach((f) => f());
 })).then(() => {}));
+// an agent reached over ACP only says which models it has once it has run
+addEventListener("models", (e) => {
+  const key = (e as CustomEvent<string>).detail;
+  void PROVIDERS[key]?.models(state.settings).then((models) => {
+    lists[key] = models; learn(key, models); localStorage.setItem(KEY, JSON.stringify(lists));
+    watchers.forEach((f) => f());
+  });
+});
 /** What is known right now, without waiting for anyone. */
-export const catalogNow = () => installed().map((p) => [p.key, lists[p.key] ?? []] as [string, Model[]]);
+export const catalogNow = () => installed().map((p) => [p.key, lists[p.key] ?? (p.local ? [] : [["", "Default", []]])] as [string, Model[]]);
 
 export const modelName = (p: string, m: string) => known[`${p}/${m}`]?.[1] ?? (m || PROVIDERS[p]?.label || p);
 /** The name under a reply: the model's own, with "Claude" in front of Claude's short ones. */
@@ -94,7 +102,8 @@ export async function modelPicker(chat: Chat, anchor: Element | null, done: () =
     side.innerHTML = `<header>Reasoning<small>${esc(modelName(chat.provider, chat.model))}</small></header>` +
       ["", ...levels].map((e) => `<button data-effort="${e}" class="${chat.effort === e ? "on" : ""}">${cap(e)}${chat.effort === e ? "<b>✓</b>" : ""}</button>`).join("");
     const speed = hasFast(chat.provider) ? `<div class="seg"><button data-fast="" class="${state.settings.fast ? "" : "on"}">Standard</button><button data-fast="1" class="${state.settings.fast ? "on" : ""}" title="Faster replies, using more of your plan">⚡ Fast</button></div>` : "";
-    const access = chat.kind === "code" ? `<button data-access class="${state.settings.yolo ? "full" : ""}" title="${state.settings.yolo ? "Runs commands and edits without asking" : "May edit files in this folder only"}">${I.shield}${state.settings.yolo ? "Full access" : "Ask first"}</button>` : "";
+    const planning = !!chat.plan && PLANS.has(chat.provider), full = !planning && state.settings.yolo;
+    const access = chat.kind === "code" ? `<button data-access class="${full ? "full" : ""}" title="${planning ? "Reads and proposes, changes nothing. Click to let it work." : full ? "Runs commands and edits without asking" : "May edit files in this folder only"}">${I.shield}${planning ? "Plan first" : full ? "Full access" : "Ask first"}</button>` : "";
     foot.hidden = !speed && !access;
     foot.innerHTML = `${speed}<span></span>${access}`;
     index = Math.max(0, opts().findIndex((o) => o.classList.contains("current")));
@@ -131,7 +140,7 @@ export async function modelPicker(chat: Chat, anchor: Element | null, done: () =
     if (b.classList.contains("more")) { everything = true; return draw(); }
     if (b.dataset.effort !== undefined) { chat.effort = b.dataset.effort; save(); d.close(); return done(); }
     if (b.dataset.fast !== undefined) { state.settings.fast = !!b.dataset.fast; save(); done(); return draw(); }
-    if ("access" in b.dataset) { state.settings.yolo = !state.settings.yolo; save(); done(); draw(); }
+    if ("access" in b.dataset) { if (chat.plan && PLANS.has(chat.provider)) chat.plan = false; else state.settings.yolo = !state.settings.yolo; save(); done(); draw(); }
   });
   draw();
   // later answers are drawn in without moving the keyboard selection

@@ -4,9 +4,10 @@ import hljs from "highlight.js/lib/common";
 import { chart } from "./chart";
 import { I } from "./icons";
 import { esc } from "./md";
+import { looksLikeArtifact } from "./artifact";
 import { menuAt } from "./menu";
 
-export type Actions = { preview(html: string): void; run?(command: string): void };
+export type Actions = { preview(source: string, lang?: string): void; run?(command: string): void };
 
 const copied = (button: HTMLElement) => {
   button.innerHTML = I.check;
@@ -42,7 +43,7 @@ function codeBlock(pre: HTMLElement, actions: Actions) {
   const bar = wrap.firstElementChild!;
   bar.append(tool(WRAP, "Wrap lines", (b) => b.classList.toggle("on", wrap.classList.toggle("wrapped"))));
   if (actions.run && runnable(lang, source)) bar.append(tool(I.play, "Run in terminal", () => actions.run!(source.trim())));
-  if (/^(html|svg)$/.test(lang)) bar.append(tool(I.eye, "Preview", () => actions.preview(source)));
+  if (/^(html|svg|csv|tsv|md|markdown)$/.test(lang) || (/^(jsx|tsx)$/.test(lang) && looksLikeArtifact(source))) bar.append(tool(I.eye, "Preview", () => actions.preview(source, lang)));
   bar.append(tool(I.copy, "Copy code", (b) => { navigator.clipboard.writeText(source.replace(/\n$/, "")); copied(b); }));
   pre.replaceWith(wrap);
   wrap.append(pre);
@@ -126,7 +127,7 @@ export function decorate(box: HTMLElement, actions: Actions) {
   box.querySelectorAll("blockquote").forEach(callout);
   box.querySelectorAll<HTMLInputElement>("li input[type=checkbox]").forEach((c) => c.closest("li")!.classList.add("check-item"));
   box.querySelectorAll("table").forEach((t) => { if (!t.closest(".chart")) table(t); });
-  box.querySelectorAll<HTMLElement>("pre").forEach((pre) => {
+  box.querySelectorAll<HTMLElement>("pre:not(.out)").forEach((pre) => {
     const source = pre.querySelector("code.language-mermaid")?.textContent;
     codeBlock(pre, actions);
     if (source) void diagram(pre, source);

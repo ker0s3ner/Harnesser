@@ -25,6 +25,27 @@ export function parse(text: string): Topic[] {
 export const write = (topics: Topic[]) => topics.filter((t) => t.facts.length)
   .map((t) => `## ${t.title}${t.project ? ` @${t.project}` : ""}\n${t.facts.map((f) => `- ${f}`).join("\n")}\n`).join("\n");
 
+/** A file in which another assistant keeps what it saved. */
+export type Note = { source: string; path: string; text: string };
+
+const stamp = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+
+/** The notes that are new or changed since `seen`, packed into pieces small enough to show a model. Keys are never sent. */
+export function unread(notes: Note[], seen: Record<string, string>, size = 5600): { text: string; marks: [string, string][] }[] {
+  const batches: { text: string; marks: [string, string][] }[] = [];
+  for (const n of notes) {
+    const mark = stamp(n.text);
+    if (seen[n.path] === mark) continue;
+    const body = n.text.replace(/^---[\s\S]*?\n---/, "").split("\n").filter((l) => !SECRET.test(l)).join("\n").trim();
+    const text = `### From ${n.source}\n${body}\n\n`.slice(0, size);
+    let last = batches.at(-1);
+    if (!last || last.text.length + text.length > size) batches.push((last = { text: "", marks: [] }));
+    last.text += text;
+    last.marks.push([n.path, mark]);
+  }
+  return batches;
+}
+
 export type Change = { topic?: string; add?: string[]; remove?: string[] };
 
 /** Applies what a model proposed. Returns how many lines actually changed. */
