@@ -17,7 +17,7 @@ import { download } from "./voice";
 import { facts } from "./memory";
 import { memoryView } from "./memoryview";
 import { SECRET } from "./topics";
-import { applyBackground, BACKGROUNDS, cssFor, hasPicture, setPicture } from "./background";
+import { applyBackground, BACKGROUNDS, cssFor, hasPicture, pictureKind, setPicture } from "./background";
 import { DEFAULT_SETTINGS, editNodes, env, foldersOf, importTerminalChats, installed, nodes, save, shortPath, state, Settings, ui, usable, lookForAgents } from "./state";
 
 export const ACTIONS: Record<string, [string, string]> = {
@@ -184,11 +184,11 @@ export function preferences(tab = "general") {
       `<pre class="sample">function greet(name: string) {\n  return \`Hello, \${name}\`; // 0O 1lI\n}</pre>` +
       field("Word wrap", "Wrap long lines in code blocks.", toggle("wrap")) +
       field("Season", "A sun, falling leaves, snow or grass. Automatic follows the date (northern hemisphere).", select("season", [["auto", "Automatic"], ["spring", "Spring"], ["summer", "Summer"], ["autumn", "Autumn"], ["winter", "Winter"], ["off", "Off"]])) +
-      `<h3>Background</h3><div class="swatches">${[...BACKGROUNDS, ["color", "Colour"], ["image", "Your picture"]].map(([k, l]) =>
-        `<button class="swatch ${s.bg === k ? "on" : ""}" data-bg="${k}" style="background-image:${esc(cssFor(k))}"><span>${l}</span></button>`).join("")}</div>
-      <input type="file" id="picture" accept="image/*" hidden>` +
+      `<h3>Background</h3><div class="swatches">${[...BACKGROUNDS, ["color", "Colour"], ["image", "Your picture, GIF or video"]].map(([k, l]) =>
+        `<button class="swatch ${s.bg === k ? "on" : ""} ${k === "image" && pictureKind() === "video" ? "video" : ""}" data-bg="${k}" style="background-image:${esc(cssFor(k))}"><span>${l}</span></button>`).join("")}</div>
+      <input type="file" id="picture" accept="image/*,image/gif,video/mp4,video/webm,video/quicktime" hidden>` +
       (s.bg === "color" ? field("Background colour", "", `<input type="color" data-set="bgColor" value="${esc(s.bgColor)}">`) : "") +
-      (s.bg === "image" ? field("Your picture", "", `<button id="repick">Choose another…</button>`) : "") +
+      (s.bg === "image" ? field("Your picture, GIF or video", "", `<button id="repick">Choose another…</button>`) : "") +
       (s.bg !== "none" ? field("Fade", "How much the background is toned down behind text.", `<input type="range" min="0" max="95" data-range="bgDim" value="${s.bgDim}">`) +
         field("Blur", "", `<input type="range" min="0" max="30" data-range="bgBlur" value="${s.bgBlur}">`) +
         field("Glass panels", "Let the background show through the sidebar and boxes.", toggle("glass")) +
@@ -402,7 +402,7 @@ export function preferences(tab = "general") {
     on("#picture", "change", async (el) => {
       if (!el.files?.[0]) return;
       try { await setPicture(el.files[0]); s.bg = "image"; changed(); show(name); }
-      catch { el.insertAdjacentHTML("afterend", '<p class="none">That file could not be read as a picture.</p>'); }
+      catch (err) { el.insertAdjacentHTML("afterend", `<p class="none">${esc(err instanceof Error ? err.message : "That file could not be read.")}</p>`); }
     });
     on("[data-range]", "input", (el) => { (s as any)[el.dataset.range] = +el.value; changed(); });
     on("#whatsnew", "click", () => showWhatsNew());

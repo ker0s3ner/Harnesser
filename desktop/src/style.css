@@ -341,7 +341,10 @@ body.has-bg::before { content:""; position:fixed; inset:-30px; z-index:-2; backg
 body.has-bg::after { content:""; position:fixed; inset:0; z-index:-1; background:var(--bg); opacity:var(--bg-dim); }
 body.has-bg.animate-bg::before { animation:bg-drift 50s ease-in-out infinite alternate; }
 @keyframes bg-drift { from { transform:scale(1.04) translate(0, 0); } to { transform:scale(1.14) translate(-1.6%, -1.2%); } }
-@media (prefers-reduced-motion: reduce) { body.has-bg.animate-bg::before { animation:none; } }
+@media (prefers-reduced-motion: reduce) { body.has-bg.animate-bg::before, body.has-bg.animate-bg #bg-video { animation:none; } }
+#bg-video { position:fixed; inset:-30px; z-index:-2; width:calc(100% + 60px); height:calc(100% + 60px); object-fit:cover; filter:blur(var(--bg-blur)); transform-origin:center; pointer-events:none; }
+#bg-video[hidden] { display:none; }
+body.has-bg.animate-bg #bg-video { animation:bg-drift 50s ease-in-out infinite alternate; }
 body.has-bg.glass #sidebar { background:color-mix(in srgb, var(--sidebar) 55%, transparent); -webkit-backdrop-filter:blur(22px); backdrop-filter:blur(22px); }
 body.has-bg.glass .composer:not([data-effort="max"]):not([data-effort="ultra"]), body.has-bg.glass .msg.user, body.has-bg.glass #activity:not(.overlay), body.has-bg.glass .msg.shell, body.has-bg.glass .code
   { background:color-mix(in srgb, var(--card) 65%, transparent); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px); }
@@ -351,6 +354,8 @@ body.has-bg.glass #panel { background:color-mix(in srgb, var(--bg) 70%, transpar
 .swatch span { padding:0 6px; border-radius:5px; background:#000a; color:#fff; font-size:11px; }
 .swatch:hover:not(:disabled) { background-color:transparent; filter:brightness(1.12); }
 .swatch.on { outline:2px solid var(--accent); outline-offset:1px; }
+.swatch.video { background-image:linear-gradient(140deg, #26242c, #0f0e12); }
+.swatch.video::before { content:"▶"; flex:1; display:flex; align-items:center; font-size:15px; color:#fff6; }
 .field input[type=range] { width:224px; flex:none; padding:0; accent-color:var(--accent); background:none; border:0; box-shadow:none; }
 
 /* ---- menus and dialogs, close to T3 Code: near-black, roomy, with a footer bar */

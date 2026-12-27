@@ -8,6 +8,14 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.2.2", groups: [
+    ["New", [
+      "Your own background can now be a GIF or a short video clip, not just a picture.",
+    ]],
+    ["Fixed", [
+      "An embedded browser pane no longer logs a spurious permission error to its own console.",
+    ]],
+  ] },
   { version: "1.2.1", groups: [
     ["New", [
       "Backgrounds now drift slowly instead of sitting still. Turn it off next to Background in Settings → Appearance.",

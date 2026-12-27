@@ -1,0 +1,6 @@
+{
+  "identifier": "browser-panes",
+  "description": "Browser panes (src/browser.ts, labelled browser-<id>) still get no IPC of their own. This grants only one read-only check: whether notifications are allowed, which the notification plugin runs in every webview on its own, not because a page asked for it. Without this, that check is refused by the ACL and logs an error in that page's own console, which looks like a bug in whatever the pane is showing.",
+  "webviews": ["browser-*"],
+  "permissions": ["notification:allow-is-permission-granted"]
+}
