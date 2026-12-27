@@ -3,6 +3,7 @@
 import hljs from "highlight.js/lib/common";
 import { chart } from "./chart";
 import { I } from "./icons";
+import { map } from "./map";
 import { esc } from "./md";
 import { looksLikeArtifact } from "./artifact";
 import { menuAt } from "./menu";
@@ -114,6 +115,10 @@ export function decorate(box: HTMLElement, actions: Actions) {
   box.querySelectorAll("pre > code.language-chart").forEach((code) => {
     const graph = chart(code.textContent ?? "");
     if (graph) code.parentElement!.replaceWith(graph);
+  });
+  box.querySelectorAll("pre > code.language-map").forEach((code) => {
+    const places = map(code.textContent ?? "");
+    if (places) code.parentElement!.replaceWith(places);
   });
   box.querySelectorAll<HTMLImageElement>("img").forEach((img) => {
     if (!img.dataset.src) return void img.addEventListener("error", () => img.remove()); // models sometimes invent addresses

@@ -7,6 +7,7 @@ mod browser;
 mod changes;
 mod codex;
 mod logs;
+mod maps;
 mod news;
 mod opener;
 mod procs;
@@ -56,6 +57,7 @@ fn main() {
             voice::voice_ready, voice::voice_download, voice::voice_transcribe, models::hf_search, models::hf_files, tools::provider_updates, tools::provider_update,
             update::app_version, update::update_check, update::update_install,
             widget::widget_put,
+            maps::map_tile,
             remote::remote_set, remote::remote_info, remote::remote_forget, remote::remote_reply,
             team::team_device, team::team_info, team::team_peers, team::team_pending, team::team_approve, team::team_create, team::team_join, team::team_leave, team::team_publish, team::team_sync,
         ])

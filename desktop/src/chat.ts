@@ -54,11 +54,16 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
 
 /** What this app can draw, told to every assistant. */
 const GUIDE = [
-  "You are answering inside Harnesser, a desktop app that renders Markdown, LaTeX ($inline$ and $$display$$) and native charts.",
+  "You are answering inside Harnesser, a desktop app that renders Markdown, LaTeX ($inline$ and $$display$$), native charts, maps and small interactive widgets.",
   "For a graph or chart, do not generate image files. Write a fenced block tagged chart containing only JSON:",
   '{"type":"line", "bar" or "scatter","title":"...","xLabel":"...","yLabel":"... (unit)","x":[labels or numbers],"series":[{"name":"...","data":[numbers, one per x],"labels":["name of a notable point or empty"]}],"log":false,"trend":false,"source":"where the data is from"}',
   "For work with three or more steps, keep a task list with your todo or task-list tool and update it as each step finishes.",
   "At most 4 series and one shared y axis. Always name both axes. Use log for values spanning many orders of magnitude, trend for a fitted line, and label only a few notable points.",
+  "If you have a web search tool, use it straight away for anything that may have changed or that you can't know from memory: news, today's events, prices, weather, scores, opening hours, releases, people and places. Never answer that you lack real-time access, and don't ask whether to search. For local news, search in the local language too.",
+  "Show things instead of only describing them, without being asked: a map for places, a chart for numbers, a table for comparisons, a diagram for how something works, a widget for something to try or keep using (a timer, converter, calculator, checklist, quiz, timeline, forecast card). Skip it when a sentence answers the question.",
+  "For a map, write a fenced block tagged map containing only JSON: " +
+  '{"title":"...","markers":[{"lat":55.23,"lon":25.42,"name":"...","note":"short"}],"zoom":13,"route":false}. ' +
+  "Add one whenever the answer is about where something is, places to go, or a trip. zoom is optional (leave it out to fit every marker); route joins the markers in order with straight lines. Use only coordinates you are confident of or have looked up.",
   "When you use facts from the web, cite each one right after its sentence as a Markdown link [Site name](https://...), using only addresses you actually opened or found.",
   "A command that takes minutes is fine: run it in the foreground with a long timeout and wait for it. Anything left in the background stops when your reply ends.",
   "To show a website or an .html file, run `open <address or file>`: it opens in Harnesser's own browser. Never start another browser.",
@@ -225,7 +230,7 @@ export class ChatView {
       const sources = t.closest<HTMLElement>('[data-m="sources"]');
       if (sources) {
         const msg = sources.closest<HTMLElement>(".msg")!;
-        ui.sources(JSON.parse(sources.dataset.list!) as Source[], [...msg.querySelectorAll<HTMLImageElement>("img[src]")].map((i) => ({ src: i.src, alt: i.alt })));
+        ui.sources(JSON.parse(sources.dataset.list!) as Source[], [...msg.querySelectorAll<HTMLImageElement>("img[src]")].filter((i) => !i.closest(".map")).map((i) => ({ src: i.src, alt: i.alt })));
         return;
       }
       const file = t.closest<HTMLElement>(".fchip[data-file]")?.dataset.file;

@@ -8,6 +8,13 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.3.0", groups: [
+    ["New", [
+      "Maps in chat: ask about a place or a trip and get an OpenStreetMap card with numbered places you can drag and zoom.",
+      "Assistants search the web straight away for news, prices, weather and anything else current, instead of asking first or saying they have no live access.",
+      "Assistants draw charts, tables, diagrams and small widgets on their own when those explain better than text.",
+    ]],
+  ] },
   { version: "1.2.2", groups: [
     ["New", [
       "Your own background can now be a GIF or a short video clip, not just a picture.",

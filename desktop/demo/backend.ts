@@ -134,6 +134,7 @@ export async function invoke<T = any>(command: string, args: any = {}): Promise<
       case "browser_eval": return JSON.stringify("ok");
       case "save_image": return "/tmp/picture.png";
       case "browser_open": throw "The in-app browser is part of the downloaded app; a web page cannot hold one.";
+      case "map_tile": return null; // the browser fetches them itself
       case "news": throw "the demo uses the letters it came with";
       case "memory_append": case "chat_log": case "notify": case "proc_stdin": case "proc_eof": case "pty_resize": case "pty_close":
       case "browser_bounds": case "browser_nav": case "browser_close": return;
