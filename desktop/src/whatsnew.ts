@@ -8,6 +8,14 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.2.0", groups: [
+    ["New", [
+      "Team: share the task board, project folders and memory with teammates on the same network. No server — start a workspace from the Team button in the sidebar, or join one with a code. A new device waits for someone already in to approve it.",
+    ]],
+    ["Fixed", [
+      "The status line no longer repeats the elapsed time already shown next to a running reply, or the branch and diff count already shown in Activity.",
+    ]],
+  ] },
   { version: "1.1.1", groups: [
     ["Fixed", [
       "The animals are back to how they were: they hop onto the message box of a new chat, walk across and hop off.",

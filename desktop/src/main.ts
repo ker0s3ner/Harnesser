@@ -21,6 +21,7 @@ import { onboarding } from "./onboarding";
 import { githubPage } from "./pages";
 import { usagePage } from "./usageview";
 import { showUpdates, watchForUpdates } from "./updates";
+import { teamPage, watchTeam } from "./team";
 import { greetUpdate } from "./whatsnew";
 import { loadCatalog, modelPicker } from "./picker";
 import { refreshUsage } from "./usage";
@@ -133,6 +134,7 @@ function shell() {
       <nav id="tree"></nav><div id="picked" hidden></div>
       <footer><button class="icon" id="prefs" title="Settings">${I.gear}</button><button class="icon" id="prs" title="Pull requests">${I.pr}</button>
         <button class="icon" id="issues" title="Issues">${I.issue}</button><button class="icon" id="tasks" title="Tasks">${I.board}</button><button class="icon" id="usage" title="Usage">${I.usage}</button>
+        <button class="icon" id="team" title="Team">${I.team}</button>
         <span></span><button class="icon" id="letters" title="Letters" hidden>${I.mail}<b></b></button><button class="icon" id="updates" hidden>${I.up}<b></b></button></footer></aside>
     <main><header id="head" data-tauri-drag-region><button id="title"><span></span>${I.more}</button></header><div id="conversation"></div></main>
     <div id="side-grip" title="Drag to resize"></div>
@@ -157,6 +159,7 @@ function shell() {
   $("#usage").addEventListener("click", () => usagePage());
   addEventListener("limits", () => usagePage("limits"));
   $("#tasks").addEventListener("click", boardPage);
+  $("#team").addEventListener("click", teamPage);
   $("#updates").addEventListener("click", showUpdates);
   $("#hide").addEventListener("click", actions.sidebar);
   $("#show-activity").addEventListener("click", actions.activity);
@@ -198,7 +201,6 @@ async function boot() {
   addEventListener("contextmenu", rightClick);
   addEventListener("overlays", side.sync);
   addEventListener("review", () => side.open("changes"));
-  addEventListener("focus", () => void view.refreshBranch());
   addEventListener("resize", side.sync);
   addEventListener("setup", onboarding);
   addEventListener("wipe", () => { [...state.chats].forEach(removeChat); });
@@ -227,6 +229,7 @@ async function boot() {
   const fresh = !state.settings.onboarded;
   if (fresh) onboarding();
   watchForUpdates(() => state.settings.autoUpdate);
+  watchTeam();
   watchResets();
   void hostRemote();
   void syncNotes();

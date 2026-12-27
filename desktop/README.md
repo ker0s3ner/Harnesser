@@ -9,9 +9,7 @@ and background tasks; an activity panel; Preferences; custom right-click menus.
 ## Coding agents
 
 - **Status line:** above the message box: working, waiting for you, stopped (Continue), failed (Retry), out of
-  usage or done (Review, Commit) (`src/strip.ts`).
-- **Branches and worktrees:** switch or create a branch, commit, push, open a pull request, or start a chat in a new
-  worktree so two agents never edit the same files (`src/repo.ts`).
+  usage or done (Review, Commit) (`src/strip.ts`). The branch and its diff count show in the Activity panel.
 - **Any agent:** GitHub Copilot, Cursor, Grok Build, Kiro, goose, Amp, Droid and some 35 more are reached over the
   [Agent Client Protocol](https://agentclientprotocol.com) (`src/acp.ts`, listed in `src/acp-agents.json`). Install the
   agent and sign in with its own command; Harnesser finds it. Settings → Providers also takes any command of your own
@@ -72,6 +70,22 @@ with Harnesser open.
 - **Android:** `../android` is the same page in an app. The `android` workflow builds the APK; after scanning, tap
   "Open in the Android app", or paste the link into it. It is a debug build, so installing a newer one may mean
   removing the old one first.
+
+## Team
+
+The Team button in the sidebar shares the task board, project folders and memory with teammates on the same
+network — not chats, API keys, or anything under Settings → Appearance (`src/team.ts`, `src-tauri/src/team.rs`).
+
+- **No server, no single host.** Every device keeps a full copy. A UDP beacon finds teammates on the LAN; each
+  device pulls the others' copy over a small HTTP endpoint (port 4282) and merges it in. If a device goes offline
+  the rest keep syncing with each other.
+- **Merging:** tasks and folders are last-write-wins per record, timed by each device's clock, with a tombstone
+  so a deletion doesn't come back. Memory facts are additive only: a fact removed on one device can still
+  resurface from another until that device has synced past it.
+- **Joining:** paste the invite code from a device already in the workspace. A new device shows up as a pending
+  request until someone already in approves it; that approval then spreads to the rest of the mesh on its own.
+- **LAN only for now:** reaching a workspace across the internet (a second office, a remote teammate) isn't built
+  yet.
 
 ## Files and artifacts
 

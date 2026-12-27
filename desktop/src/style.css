@@ -381,7 +381,7 @@ body.has-bg.glass #panel { background:color-mix(in srgb, var(--bg) 70%, transpar
 #new-project { width:100%; justify-content:flex-start; }
 #sidebar footer { display:flex; align-items:center; gap:4px; padding:8px 4px 2px; }
 #sidebar footer > span { flex:1; }
-#sidebar footer .icon { width:32px; height:32px; border-radius:50%; color:var(--dim); }
+#sidebar footer .icon { flex:0 1 32px; min-width:0; height:32px; padding:0; justify-content:center; border-radius:50%; color:var(--dim); }
 #sidebar footer svg { width:17px; height:17px; }
 #updates { position:relative; background:var(--sel); color:var(--text) !important; }
 #updates b { position:absolute; top:-3px; right:-3px; min-width:15px; height:15px; border-radius:8px; background:var(--accent); color:#fff; font-size:9.5px; line-height:15px; }
@@ -493,7 +493,7 @@ pre.why { margin:0; max-height:140px; flex:none; white-space:pre-wrap; user-sele
 #side-grip { position:fixed; left:calc(var(--side) - 3px); top:0; bottom:0; width:6px; z-index:5; cursor:col-resize; }
 #side-grip:hover, body.dragging #side-grip { background:color-mix(in srgb, var(--accent) 45%, transparent); }
 .no-sidebar #side-grip { display:none; }
-#sidebar footer { justify-content:center; gap:10px; }
+#sidebar footer { justify-content:center; gap:clamp(0px, calc(var(--side) / 20 - 10px), 10px); }
 #sidebar footer > span { display:none; }
 #sidebar footer:has(#updates:not([hidden])) > span { display:block; flex:1; }
 
@@ -1030,6 +1030,6 @@ span.logo.letter { display:inline-grid; place-items:center; border-radius:4px; b
 
 /* sessions by project or by activity */
 .organize { display:flex; gap:2px; margin:0 0 6px; padding:2px; border-radius:8px; background:var(--hover); }
-.organize button { flex:1; padding:3px 0; border:0; border-radius:6px; background:none; color:var(--dim); } .organize button.on { background:var(--sel); color:var(--text); }
+.organize button { flex:1; justify-content:center; padding:3px 0; border:0; border-radius:6px; background:none; color:var(--dim); } .organize button.on { background:var(--sel); color:var(--text); }
 .item time.needs { color:var(--accent); font-weight:600; }
 .item.card-row button { display:none; } .item.card-row:hover button { display:inline-flex; opacity:1; } .item.card-row:hover time { display:none; }

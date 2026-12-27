@@ -13,21 +13,24 @@ export type Task = {
   id: string; key: string; title: string; notes: string; status: string; priority: string; type: string;
   project: string; labels: string[]; due: string; chat: string; url: string; updated: number; agent?: string;
 };
+export type TasksFile = { next: Record<string, number>; tasks: Task[]; tombs: Record<string, number> };
 const STATUS = [["backlog", "Backlog"], ["todo", "To do"], ["doing", "In progress"], ["review", "Review"], ["done", "Done"]];
 const PRIORITY = [["urgent", "Urgent"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["none", "No priority"]];
 const TYPE = [["task", "Task"], ["bug", "Bug"], ["feature", "Feature"], ["improvement", "Improvement"]];
 const rank = (t: Task) => PRIORITY.findIndex(([k]) => k === t.priority);
 const view = { project: "*", list: false };
 
-const read = async (): Promise<{ next: Record<string, number>; tasks: Task[] }> => {
-  try { return { next: {}, tasks: [], ...JSON.parse((await invoke<string>("store_read", { name: "tasks.json" })) || "{}") }; }
-  catch { return { next: {}, tasks: [] }; }
+export const readTasks = async (): Promise<TasksFile> => {
+  try { return { next: {}, tasks: [], tombs: {}, ...JSON.parse((await invoke<string>("store_read", { name: "tasks.json" })) || "{}") }; }
+  catch { return { next: {}, tasks: [], tombs: {} }; }
 };
+const read = readTasks;
+export const writeTasks = (file: TasksFile) => invoke("store_write", { name: "tasks.json", text: JSON.stringify(file, null, 1) });
 /** Reads afresh before every change, so two windows don't overwrite each other's work. */
-async function change(fn: (file: Awaited<ReturnType<typeof read>>) => void) {
+async function change(fn: (file: TasksFile) => void) {
   const file = await read();
   fn(file);
-  await invoke("store_write", { name: "tasks.json", text: JSON.stringify(file, null, 1) });
+  await writeTasks(file);
 }
 
 const projects = () => Object.values(nodes).filter((n) => n.kind === "project");
@@ -42,7 +45,7 @@ export async function addTask(t: Partial<Task>) {
   });
 }
 const patch = (id: string, values: Partial<Task>) => change((file) => { const t = file.tasks.find((x) => x.id === id); if (t) Object.assign(t, values, { updated: Date.now() }); });
-const remove = (id: string) => change((file) => { file.tasks = file.tasks.filter((x) => x.id !== id); });
+const remove = (id: string) => change((file) => { file.tombs[id] = Date.now(); file.tasks = file.tasks.filter((x) => x.id !== id); });
 
 const options = (list: string[][], current: string) => list.map(([v, l]) => `<option value="${esc(v)}" ${v === current ? "selected" : ""}>${esc(l)}</option>`).join("");
 

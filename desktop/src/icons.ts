@@ -33,6 +33,7 @@ export const I = {
   note: svg('<path d="M5 4h14v11l-5 5H5zM14 20v-5h5"/>'),
   memory: svg('<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-1 5 3 3 0 0 0 2 5 3 3 0 0 0 5 1V6a3 3 0 0 0-3-2zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 1 5 3 3 0 0 1-2 5 3 3 0 0 1-5 1"/>'),
   remote: svg('<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M9 21h6"/>'),
+  team: svg('<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.2a3 3 0 0 1 0 5.6M20 20c0-2.8-1.8-5.1-4.3-5.8"/>'),
   changes: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v5M9.5 10.5h5M9.5 16h5"/>'),
   globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>'),
   terminal: svg('<path d="M5 7l5 5-5 5M13 17h6"/>'),

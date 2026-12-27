@@ -13,6 +13,7 @@ mod procs;
 mod remote;
 mod sim;
 mod store;
+mod team;
 mod term;
 mod titles;
 mod tools;
@@ -37,8 +38,9 @@ fn main() {
         .manage(voice::Speech::default())
         .manage(term::Terms::default())
         .manage(widget::Widgets::default())
+        .manage(team::Team::default())
         .register_uri_scheme_protocol("widget", widget::serve)
-        .setup(|app| { opener::watch(app.handle().clone()); Ok(()) })
+        .setup(|app| { opener::watch(app.handle().clone()); team::resume(app.handle().clone()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
             procs::env_info, procs::proc_start, procs::acp_allow, procs::acp_start, procs::proc_capture, procs::shell_start, procs::proc_stdin, procs::proc_eof,
             procs::proc_kill, procs::http_get, procs::http_stream,
@@ -55,6 +57,7 @@ fn main() {
             update::app_version, update::update_check, update::update_install,
             widget::widget_put,
             remote::remote_set, remote::remote_info, remote::remote_forget, remote::remote_reply,
+            team::team_device, team::team_info, team::team_peers, team::team_pending, team::team_approve, team::team_create, team::team_join, team::team_leave, team::team_publish, team::team_sync,
         ])
         .build(tauri::generate_context!())
         .expect("Harnesser failed to start")

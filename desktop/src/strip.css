@@ -13,11 +13,8 @@
 .pill.main { color:var(--text); border-color:color-mix(in srgb, var(--accent) 55%, transparent); }
 .pill svg { width:12px; height:12px; flex:none; }
 .pill em { font-style:normal; font-variant-numeric:tabular-nums; }
-.pill .up { color:#4fbf73; } .pill .dn { color:#ee6f66; }
-.pill.repo span { max-width:150px; overflow:hidden; text-overflow:ellipsis; }
 .pill[hidden] { display:none; }
-@container (max-width:600px) { .pill.diff span { display:none; } }
-@container (max-width:440px) { .strip .now, .pill.repo, .strip .acts .pill:not(.main) { display:none; } }
+@container (max-width:440px) { .strip .now, .strip .acts .pill:not(.main) { display:none; } }
 
 /* a new chat has nothing to report, and the animals need the room */
 .chat.fresh .strip .now { display:none; }

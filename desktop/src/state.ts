@@ -18,7 +18,8 @@ export type Chat = {
   draft?: string; // typed, not yet sent
   context?: { used?: number; size?: number }; // how full the model's window was after the last reply
 };
-export type Node = { id: string; kind: string; name: string; parent: string | null; path: string; folders?: string[]; instructions?: string; desc?: string; created?: string; isolated?: boolean };
+export type Node = { id: string; kind: string; name: string; parent: string | null; path: string; folders?: string[]; instructions?: string; desc?: string; created?: string; isolated?: boolean; updated?: number };
+export type WorkspaceFile = { nodes: Record<string, Node>; log: unknown[]; deleted: unknown[]; tombs: Record<string, number> };
 
 const DEFAULTS = {
   theme: "system" as "system" | "dark" | "light", accent: "#c65f41", fontSize: 14, compact: false,
@@ -105,12 +106,25 @@ const read = async (name: string) => {
   try { return JSON.parse(await invoke<string>("store_read", { name })); } catch { return null; }
 };
 
-/** Change the shared workspace file, re-reading it first so the terminal version's edits survive. */
-export async function editNodes(change: (nodes: Record<string, Node>, file: any) => void) {
-  const file = (await read("workspace.json")) ?? { nodes: {}, log: [], deleted: [] };
-  change(file.nodes, file);
+export const readWorkspace = async (): Promise<WorkspaceFile> =>
+  ({ nodes: {}, log: [], deleted: [], tombs: {}, ...((await read("workspace.json")) ?? {}) });
+export async function writeWorkspace(file: WorkspaceFile) {
   await invoke("store_write", { name: "workspace.json", text: JSON.stringify(file, null, 1) });
   nodes = file.nodes;
+}
+
+/** Change the shared workspace file, re-reading it first so the terminal version's edits survive.
+ * Whatever came out different gets a fresh timestamp, and whatever disappeared gets a tombstone: both are how
+ * a team workspace tells a newer edit from an older one when two devices changed the same folder apart. */
+export async function editNodes(change: (nodes: Record<string, Node>, file: WorkspaceFile) => void) {
+  const file = await readWorkspace();
+  const before = structuredClone(file.nodes);
+  change(file.nodes, file);
+  const now = Date.now();
+  const strip = (n: Node) => JSON.stringify({ ...n, updated: 0 });
+  for (const id in file.nodes) if (!before[id] || strip(before[id]) !== strip(file.nodes[id])) file.nodes[id].updated = now;
+  for (const id in before) if (!file.nodes[id]) file.tombs[id] = now;
+  await writeWorkspace(file);
 }
 
 export async function addNode(kind: string, name: string, parent: string | null, path = "") {

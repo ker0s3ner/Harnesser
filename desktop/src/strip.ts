@@ -5,7 +5,6 @@ import { I } from "./icons";
 import { esc } from "./md";
 import { PLANS, PROVIDERS } from "./providers";
 import { waiting } from "./queue";
-import { Repo } from "./repo";
 import { Chat } from "./state";
 import { lasted } from "./turns";
 import { exhausted, until, windows } from "./usage";
@@ -55,11 +54,10 @@ export function standing(chat: Chat, run: Run, typed: boolean): Now {
   return { mood: quiet ? "asleep" : "done", text: `Done${took ? ` in ${lasted(took)}` : ""} · ${ago(chat.updated)}`, acts: changed ? [["review", "Review"], ["commit", "Commit"]] : [] };
 }
 
-export function strip(on: (act: Act | "branch" | "changes", anchor: Element) => void) {
+export function strip(on: (act: Act, anchor: Element) => void) {
   const el = document.createElement("div");
   el.className = "strip";
-  el.innerHTML = `<div class="now" role="status"><i></i><span></span></div>
-    <div class="acts"></div><button class="pill repo" data-s="branch" hidden></button><button class="pill diff" data-s="changes" hidden></button>`;
+  el.innerHTML = `<div class="now" role="status"><i></i><span></span></div><div class="acts"></div>`;
   const q = <T extends HTMLElement = HTMLElement>(s: string) => el.querySelector<T>(s)!;
   let drawn = "", timer = 0;
 
@@ -67,25 +65,17 @@ export function strip(on: (act: Act | "branch" | "changes", anchor: Element) => 
     const b = (e.target as HTMLElement).closest<HTMLElement>("[data-s]");
     if (b) on(b.dataset.s as Act, b);
   });
-  function draw(chat: Chat, run: Run, typed: boolean, repo: Repo | null) {
+  function draw(chat: Chat, run: Run, typed: boolean) {
     clearTimeout(timer);
     const now = standing(chat, run, typed);
     el.dataset.mood = now.mood;
-    q(".now span").textContent = now.text;
+    // while it's running, the bubble in the log already says what it's doing and for how long
+    q(".now span").textContent = run ? "" : now.text;
     q(".now").title = now.text;
     const html = now.acts.map(([a, label], i) => `<button class="pill${i ? "" : " main"}" data-s="${a}">${a === "stop" ? I.stop : ""}${esc(label)}</button>`).join("");
     if (html !== drawn) q(".acts").innerHTML = drawn = html;
-    const branch = q(".repo"), diff = q(".diff");
-    branch.hidden = chat.kind !== "code" || !repo?.branch;
-    diff.hidden = chat.kind !== "code" || !repo?.files;
-    if (repo) {
-      branch.innerHTML = `${I.branch}<span>${esc(repo.branch)}</span>${repo.ahead ? `<em>↑${repo.ahead}</em>` : ""}${repo.behind ? `<em>↓${repo.behind}</em>` : ""}`;
-      branch.title = `${repo.branch}${repo.worktree ? " (worktree)" : ""} — switch, branch off, commit, push`;
-      diff.innerHTML = `<span>${repo.files} file${repo.files > 1 ? "s" : ""}</span><em class="up">+${repo.add}</em><em class="dn">−${repo.del}</em>`;
-      diff.title = "Review uncommitted changes";
-    }
     // nodding off needs no event to happen
-    if (now.mood === "done") timer = window.setTimeout(() => draw(chat, run, typed, repo), Math.max(1000, chat.updated + NAP - Date.now()));
+    if (now.mood === "done") timer = window.setTimeout(() => draw(chat, run, typed), Math.max(1000, chat.updated + NAP - Date.now()));
   }
   return { el, draw, stop: () => clearTimeout(timer) };
 }

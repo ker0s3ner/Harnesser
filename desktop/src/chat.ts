@@ -17,7 +17,6 @@ import { cite, hoverCards, Source } from "./sources";
 import { Ev, PLANS, PROVIDERS, Turn } from "./providers";
 import { buddy, walker, walkerFrames } from "./buddies";
 import { Act, strip } from "./strip";
-import { branchMenu, readRepo, Repo } from "./repo";
 import { cap, effortsFor, fullName, loadCatalog, modelName } from "./picker";
 import { asset } from "./asset";
 import { giftsHtml } from "./gifts";
@@ -112,7 +111,7 @@ function sync(box: HTMLElement, parts: Part[]) {
 export class ChatView {
   opened = new Set<string>(); // rows, folds and long messages the reader has unfolded
   column = document.createElement("div"); tick = 0; search!: ReturnType<typeof finder>;
-  log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; queued = false; stuck = true; landed = false; repo: Repo | null = null; shown = -1;
+  log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; queued = false; stuck = true; landed = false; shown = -1;
   strip = strip((act, anchor) => void this.act(act, anchor));
   el = document.createElement("div");
 
@@ -264,7 +263,6 @@ export class ChatView {
     void prepare(chat.cwd).then(() => { this.column.replaceChildren(); this.draw(); });
     views.add(this);
     this.draw();
-    this.refreshBranch();
     this.chips();
     requestAnimationFrame(() => this.fit()); // the box can only be measured once it is on screen
   }
@@ -327,7 +325,7 @@ export class ChatView {
 
   folderItems(): Item[] {
     const known = [...new Set(Object.values(nodes).flatMap(foldersOf))].slice(0, 20);
-    const set = (cwd: string) => { this.chat.cwd = cwd; this.chat.sessions = {}; save(); this.status(); this.refreshBranch(); ui.refresh(); };
+    const set = (cwd: string) => { this.chat.cwd = cwd; this.chat.sessions = {}; save(); this.status(); ui.refresh(); };
     return [
       ...known.map((f) => {
         const cut = Math.max(f.lastIndexOf("/"), f.lastIndexOf("\\"));
@@ -359,15 +357,8 @@ export class ChatView {
     if (before) turn(this.chat, before.text);
   }
 
-  async refreshBranch() {
-    const cwd = this.chat.cwd, repo = this.chat.kind === "code" ? await readRepo(cwd) : null;
-    if (cwd !== this.chat.cwd) return; // moved while git was looking
-    this.repo = repo;
-    this.status();
-  }
-
   /** A button on the line above the message box. */
-  async act(act: Act | "branch" | "changes", anchor: Element) {
+  async act(act: Act, anchor: Element) {
     const chat = this.chat, say = (prompt: string) => { if (!running.has(chat.id)) void turn(chat, prompt); };
     const review = () => dispatchEvent(new CustomEvent("review", { detail: chat.id }));
     if (act === "stop") running.get(chat.id)?.stop();
@@ -378,13 +369,9 @@ export class ChatView {
     }
     if (act === "model") ui.modelPicker(chat, anchor);
     if (act === "answer") this.el.querySelector<HTMLElement>(".approval button.primary")?.focus();
-    if (act === "review" || act === "changes") review();
+    if (act === "review") review();
     if (act === "build") { chat.plan = false; save(); say("Go ahead and build the plan."); }
     if (act === "commit") say("Commit the current changes with a clear, accurate commit message. Do not push.");
-    if (act === "branch" && this.repo) {
-      menuAt(anchor, await branchMenu(chat, this.repo, { changed: () => { void this.refreshBranch(); ui.refresh(); }, say, review,
-        run: (command) => { if (!running.has(chat.id)) dispatch(chat, { text: "!" + command, files: [] }); } }));
-    }
   }
 
   fit() {
@@ -650,7 +637,7 @@ export class ChatView {
     this.input.placeholder = run ? (run.input ? "Type to answer a running command…" : "Queue your next message…") : fresh ? (code ? "What do you want to build?" : "How can I help?") : "Reply, or !command to run it in your shell";
     const pet = q(".cat");
     if (pet.dataset.who !== c.provider) { pet.dataset.who = c.provider; pet.firstElementChild!.innerHTML = walkerFrames(c.provider); }
-    this.strip.draw(c, run, !!this.input.value || !!this.files.length, this.repo);
+    this.strip.draw(c, run, !!this.input.value || !!this.files.length);
     const busy = !!run && !this.input.value && !this.files.length;
     const warn = blocked(c, this.input.value);
     q(".warn").textContent = warn;
@@ -738,7 +725,6 @@ function finish(chat: Chat) {
   if (ui.active() !== chat.id) chat.unread = true;
   save();
   changed(chat);
-  views.forEach((v) => v.chat.id === chat.id && v.refreshBranch());
   ui.refresh();
 }
 
