@@ -46,6 +46,7 @@ export function applyBackground() {
   const s = state.settings, css = cssFor(s.bg), root = document.body.style;
   document.body.classList.toggle("has-bg", !!css);
   document.body.classList.toggle("glass", s.glass);
+  document.body.classList.toggle("animate-bg", !!css && s.bgAnimate);
   root.setProperty("--bg-image", css || "none");
   root.setProperty("--bg-dim", String(Number(s.bgDim) / 100));
   root.setProperty("--bg-blur", s.bgBlur + "px");

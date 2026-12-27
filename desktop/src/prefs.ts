@@ -191,7 +191,8 @@ export function preferences(tab = "general") {
       (s.bg === "image" ? field("Your picture", "", `<button id="repick">Choose another…</button>`) : "") +
       (s.bg !== "none" ? field("Fade", "How much the background is toned down behind text.", `<input type="range" min="0" max="95" data-range="bgDim" value="${s.bgDim}">`) +
         field("Blur", "", `<input type="range" min="0" max="30" data-range="bgBlur" value="${s.bgBlur}">`) +
-        field("Glass panels", "Let the background show through the sidebar and boxes.", toggle("glass")) : "");
+        field("Glass panels", "Let the background show through the sidebar and boxes.", toggle("glass")) +
+        field("Animate", "A slow drift, so it's never quite still.", toggle("bgAnimate")) : "");
     if (name === "providers") html += `<p class="none">Each tool uses its own sign-in. No API keys are stored here.</p><h3>When a plan runs out</h3>` +
       field("Automatic handoff", "Carry on with another assistant, with the conversation so far. The one with the most left goes first.", toggle("handoff")) +
       field("Fall back to local models", "When every plan is spent, use a model on this computer. It is slower and less capable.", toggle("localFallback")) +
