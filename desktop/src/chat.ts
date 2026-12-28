@@ -4,6 +4,7 @@ import { pickFolder } from "./projects";
 import { invoke, onProc, uid } from "./api";
 import { I } from "./icons";
 import { esc, render } from "./md";
+import { extract } from "./extract";
 import { contexts, Item, menuAt } from "./menu";
 import { decorate, Actions } from "./blocks";
 import { finder, lightbox, minimap } from "./find";
@@ -46,8 +47,8 @@ const put = (el: Element, html: string) => { if (holds.get(el) !== html) { holds
 const drafts = new Map<string, { files: Turn["images"]; docs: Doc[] }>();
 
 const IMAGE = /^image\/(png|jpe?g|gif|webp)$/;
-/** A file this big would blow the model's window; anything bigger is skipped. */
-const DOC_LIMIT = 300_000;
+/** More text than this would blow the model's window, so the rest is cut off. */
+const DOC_LIMIT = 300_000, FILE_LIMIT = 25_000_000;
 
 export async function git(cwd: string, ...args: string[]): Promise<string> {
   // a repository's own config must not be able to run programs just because we looked at it
@@ -67,6 +68,7 @@ const GUIDE = [
   '{"title":"...","markers":[{"lat":55.23,"lon":25.42,"name":"...","note":"short"}],"zoom":13,"route":false}. ' +
   "Add one whenever the answer is about where something is, places to go, or a trip. zoom is optional (leave it out to fit every marker); route joins the markers in order with straight lines. Use only coordinates you are confident of or have looked up.",
   "When you use facts from the web, cite each one right after its sentence as a Markdown link [Site name](https://...), using only addresses you actually opened or found.",
+  "A port already in use is not proof that this project is running: check which folder that process was started from, and if it is another one, start this project on a free port.",
   "A command that takes minutes is fine: run it in the foreground with a long timeout and wait for it. Anything left in the background stops when your reply ends.",
   "To show a website or an .html file, run `open <address or file>`: it opens in Harnesser's own browser. Never start another browser.",
   "Diagrams: a ```mermaid block is drawn as one.",
@@ -431,16 +433,16 @@ export class ChatView {
         this.files.push({ path, data, mime: f.type });
         continue;
       }
-      if (f.size > DOC_LIMIT) { skipped.push(f.name); continue; }
-      // binary files read as replacement characters; a real document, not readable text, is of no use inlined
-      const text = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(r.result as string); r.readAsText(f); });
-      if (text.includes("\uFFFD")) { skipped.push(f.name); continue; }
+      if (f.size > FILE_LIMIT) { skipped.push(f.name); continue; }
+      let text = await f.arrayBuffer().then((b) => extract(f.name, new Uint8Array(b))).catch(() => "");
+      if (!text.trim()) { skipped.push(f.name); continue; }
+      if (text.length > DOC_LIMIT) text = `${text.slice(0, DOC_LIMIT)}\n[cut off here: the file is longer than what fits]`;
       this.docs.push({ name: f.name, text });
     }
     this.chips();
     if (!skipped.length) return;
     const note = this.el.querySelector<HTMLElement>(".heard")!;
-    note.textContent = `Not attached: ${skipped.join(", ")}. Files must be text under 300 KB, or images under 8 MB.`;
+    note.textContent = `Not attached: ${skipped.join(", ")}. No readable text in it (a scan, or an old .doc or .xls), or it is over 25 MB (images: 8 MB).`;
     note.hidden = false;
     setTimeout(() => (note.hidden = true), 6000);
   }

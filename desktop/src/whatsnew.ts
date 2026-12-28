@@ -8,6 +8,15 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.5.0", groups: [
+    ["New", [
+      "Attach PDF, Word, Excel, PowerPoint, OpenDocument, notebook and zip files. Their text is sent with your message; pictures inside them are not.",
+    ]],
+    ["Fixed", [
+      "“New chat here” on a group such as a section now opens in the folder that holds its projects, not in your home folder.",
+      "Assistants are told to check which project a busy port belongs to before saying a server is already running.",
+    ]],
+  ] },
   { version: "1.4.0", groups: [
     ["New", [
       "Attach files to a message, not just pictures: code, text, CSV, JSON, logs and other text files up to 300 KB. Use the + button, drag them in or paste.",

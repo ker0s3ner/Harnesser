@@ -64,7 +64,20 @@ export const foldersOf = (n?: Node) => (n ? (n.folders?.length ? n.folders : n.p
 export const shortPath = (p: string) => (env.home && p.startsWith(env.home) ? "~" + p.slice(env.home.length) : p);
 export const defaultFolder = () => state.settings.home || env.home;
 
+/** The directory that holds every project filed under a group that has no folder of its own. */
+function holding(node: string): string {
+  const inside = (n?: Node): boolean => !!n && (n.parent === node || inside(nodes[n.parent ?? ""]));
+  const dirs = Object.values(nodes).filter(inside).flatMap(foldersOf).map((f) => f.split(/[/\\]/).slice(0, -1));
+  if (!dirs.length) return "";
+  let n = 0;
+  while (n < dirs[0].length && dirs.every((d) => d[n] === dirs[0][n])) n++;
+  const path = dirs[0].slice(0, n).join("/");
+  return env.home.startsWith(path) ? "" : path;
+}
+
 export function folderFor(node: string): string {
+  const own = foldersOf(nodes[node])[0] ?? holding(node);
+  if (own) return own;
   for (let n = nodes[node]; n; n = nodes[n.parent ?? ""]) if (foldersOf(n)[0]) return foldersOf(n)[0];
   return "";
 }
@@ -83,7 +96,11 @@ export function newChat(node = "", like?: Chat, kind: Kind = like?.kind ?? (node
     : keys.includes(state.settings.provider) ? state.settings.provider : keys[0] ?? "claude";
   // an untouched chat in the same place is reused rather than piling up empties
   const empty = state.chats.find((c) => !c.messages.length && !c.archived && c.node === node && c.kind === kind);
-  if (empty) return empty;
+  if (empty) {
+    // one left in the fallback folder moves to where its group works now
+    if (empty.cwd === defaultFolder()) empty.cwd = startFolder(kind, node);
+    return empty;
+  }
   const chat: Chat = {
     kind, id: "s" + uid(), title: "New chat", provider,
     model: like && provider === like.provider ? like.model : state.settings.models[provider] ?? "",
