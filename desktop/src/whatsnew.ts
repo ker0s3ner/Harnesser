@@ -8,6 +8,14 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.4.0", groups: [
+    ["New", [
+      "Attach files to a message, not just pictures: code, text, CSV, JSON, logs and other text files up to 300 KB. Use the + button, drag them in or paste.",
+    ]],
+    ["Fixed", [
+      "The shell no longer prints “job table full or recursion limit exceeded” when Harnesser is started from its own terminal or restarted.",
+    ]],
+  ] },
   { version: "1.3.0", groups: [
     ["New", [
       "Maps in chat: ask about a place or a trip and get an OpenStreetMap card with numbered places you can drag and zoom.",

@@ -1,7 +1,9 @@
 // Messages written while a chat is busy wait here and go out in order.
 import { Turn } from "./providers";
 
-export type Queued = { text: string; files: Turn["images"] };
+export type Queued = { text: string; files: Turn["images"]; docs?: Doc[] };
+/** A non-image file, read as text and inlined into the prompt. */
+export type Doc = { name: string; text: string };
 const all = new Map<string, Queued[]>();
 /** Chats whose queue waits for a spent plan to come back, by assistant. */
 export const waiting = new Map<string, string>();

@@ -24,7 +24,7 @@ import { changesCard, fillDiff, parsePatch } from "./diff";
 import { documentCards, madeCard } from "./made";
 import { lasted, replies, summary } from "./turns";
 import { exhausted, refreshCodex, until, windows } from "./usage";
-import { enqueue, Queued, queueOf, take, waiting } from "./queue";
+import { Doc, enqueue, Queued, queueOf, take, waiting } from "./queue";
 import { briefing, Chat, chatById, env, foldersOf, installed, Msg, nodes, save, shortPath, state, ui } from "./state";
 import { Host } from "./agent";
 import { isSpent, markSpent, moveTo, successor } from "./handoff";
@@ -42,10 +42,12 @@ export const redraw = (chatId?: string) => views.forEach((v) => (!chatId || v.ch
 const holds = new WeakMap<Element, string>();
 const put = (el: Element, html: string) => { if (holds.get(el) !== html) { holds.set(el, html); el.innerHTML = html; } };
 
-/** Pictures attached but not sent, by chat. Text is kept with the chat itself, so it survives a restart. */
-const drafts = new Map<string, Turn["images"]>();
+/** Files attached but not sent, by chat. Text is kept with the chat itself, so it survives a restart. */
+const drafts = new Map<string, { files: Turn["images"]; docs: Doc[] }>();
 
 const IMAGE = /^image\/(png|jpe?g|gif|webp)$/;
+/** A file this big would blow the model's window; anything bigger is skipped. */
+const DOC_LIMIT = 300_000;
 
 export async function git(cwd: string, ...args: string[]): Promise<string> {
   // a repository's own config must not be able to run programs just because we looked at it
@@ -116,7 +118,8 @@ function sync(box: HTMLElement, parts: Part[]) {
 export class ChatView {
   opened = new Set<string>(); // rows, folds and long messages the reader has unfolded
   column = document.createElement("div"); tick = 0; search!: ReturnType<typeof finder>;
-  log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; queued = false; stuck = true; landed = false; shown = -1;
+  log!: HTMLElement; input!: HTMLTextAreaElement; mentions!: ReturnType<typeof attach>; files: Turn["images"] = []; docs: Doc[] = []; queued = false; stuck = true; landed = false; shown = -1;
+  get attached() { return this.files.length + this.docs.length; }
   strip = strip((act, anchor) => void this.act(act, anchor));
   el = document.createElement("div");
 
@@ -127,14 +130,14 @@ export class ChatView {
       <div class="dock"><button class="jump" title="Scroll to the bottom" hidden>${I.down}</button><div class="todos" hidden></div><div class="queue" hidden></div><div class="approval" hidden></div><div class="composer">${walker()}<div class="heard" hidden></div><div class="chips"></div>
         <div class="typing"><div class="mirror" aria-hidden="true"></div><textarea rows="1"></textarea></div><div class="warn" hidden></div>
         <div class="row status">
-          <button class="icon" data-a="attach" title="Add images, or turn memory off">${I.plus}</button>
+          <button class="icon" data-a="attach" title="Add images or files, or turn memory off">${I.plus}</button>
           <button data-a="folder" class="folder"></button>
           <button data-a="yolo" class="yolo"></button><span class="grow"></span>
           <span class="context" hidden></span>
           <button data-a="memory" class="nomemory" title="This chat neither reads nor adds to memory" hidden>Memory off</button><button class="meter" data-a="limits"></button><button data-a="model" class="model"></button>
           <button class="icon mic" data-a="mic" title="Dictate (⌘⇧D)">${I.mic}</button><button class="send" data-a="send" title="Send"></button>
         </div></div></div>
-      <input type="file" accept="image/*" multiple hidden />`;
+      <input type="file" multiple hidden />`;
     this.log = this.el.querySelector(".log")!;
     this.el.querySelector(".composer")!.before(this.strip.el);
     this.column.className = "column";
@@ -162,6 +165,7 @@ export class ChatView {
         const item = take(id, i)!;
         this.input.value = item.text;
         this.files.push(...item.files);
+        this.docs.push(...(item.docs ?? []));
         this.chips();
         this.fit();
         this.focus();
@@ -185,7 +189,7 @@ export class ChatView {
     const controls = (e: Event) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>("[data-a]");
       const a = b?.dataset.a;
-      if (a === "attach") menuAt(b!, [{ label: "Add images…", run: () => picker.click() },
+      if (a === "attach") menuAt(b!, [{ label: "Add images or files…", run: () => picker.click() },
         { label: "Memory", checked: state.settings.memory && !this.chat.noMemory, disabled: !state.settings.memory, run: () => this.toggleMemory() }]);
       if (a === "memory") this.toggleMemory();
       if (a === "limits") dispatchEvent(new Event("limits"));
@@ -201,7 +205,7 @@ export class ChatView {
         ]);
       }
       if (a === "folder") menuAt(b!, this.folderItems());
-      if (a === "send") running.has(this.chat.id) && !this.input.value && !this.files.length ? running.get(this.chat.id)!.stop() : this.send();
+      if (a === "send") running.has(this.chat.id) && !this.input.value && !this.attached ? running.get(this.chat.id)!.stop() : this.send();
     };
     this.el.querySelector(".dock")!.addEventListener("click", controls);
     this.el.querySelector(".hero")!.addEventListener("click", controls);
@@ -262,7 +266,7 @@ export class ChatView {
     this.log.addEventListener("toggle", (e) => { const d = e.target as HTMLDetailsElement; if (d.matches("details.file")) this.fill(d); }, true);
     contexts.set(this.log, (t) => this.menu(t));
     this.input.value = chat.draft ?? "";
-    this.files = drafts.get(chat.id) ?? [];
+    ({ files: this.files, docs: this.docs } = drafts.get(chat.id) ?? { files: [], docs: [] });
     hoverCards(this.log, (url) => ui.browser(url));
     chipCards(this.log);
     void prepare(chat.cwd).then(() => { this.column.replaceChildren(); this.draw(); });
@@ -307,8 +311,10 @@ export class ChatView {
     if (box.hidden) return;
     const busy = running.has(this.chat.id), held = waiting.get(this.chat.id);
     const why = held ? `waiting for ${PROVIDERS[held].label} to reset` : busy ? "sends when this reply ends" : "paused";
+    const attached = (q: Queued) => [q.files.length && `${q.files.length} image${q.files.length > 1 ? "s" : ""}`,
+      q.docs?.length && `${q.docs.length} file${q.docs.length > 1 ? "s" : ""}`].filter(Boolean).join(", ");
     const html = `<header><b>Queued</b><small>${list.length} · ${esc(why)}</small></header>` + list.map((q, i) =>
-      `<div><span>${esc(q.text || "Image")}${q.files.length ? ` <small>+${q.files.length} image${q.files.length > 1 ? "s" : ""}</small>` : ""}</span>
+      `<div><span>${esc(q.text || "Attachment")}${attached(q) ? ` <small>+${attached(q)}</small>` : ""}</span>
         <button class="icon" data-q="now" data-i="${i}" title="${busy ? "Stop the reply and send this now" : "Send now"}">${I.send}</button>
         <button class="icon" data-q="edit" data-i="${i}" title="Edit">${I.edit}</button>
         <button class="icon" data-q="drop" data-i="${i}" title="Remove">${I.close}</button></div>`).join("");
@@ -416,21 +422,36 @@ export class ChatView {
   }
 
   async addFiles(list?: FileList | null) {
+    const skipped: string[] = [];
     for (const f of Array.from(list ?? [])) {
-      if (!IMAGE.test(f.type) || f.size > 8_000_000) continue;
-      const url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(r.result as string); r.readAsDataURL(f); });
-      const data = url.split(",")[1];
-      const path = await invoke<string>("save_image", { data, ext: f.type.split("/")[1] });
-      this.files.push({ path, data, mime: f.type });
+      if (IMAGE.test(f.type) && f.size <= 8_000_000) {
+        const url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(r.result as string); r.readAsDataURL(f); });
+        const data = url.split(",")[1];
+        const path = await invoke<string>("save_image", { data, ext: f.type.split("/")[1] });
+        this.files.push({ path, data, mime: f.type });
+        continue;
+      }
+      if (f.size > DOC_LIMIT) { skipped.push(f.name); continue; }
+      // binary files read as replacement characters; a real document, not readable text, is of no use inlined
+      const text = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(r.result as string); r.readAsText(f); });
+      if (text.includes("\uFFFD")) { skipped.push(f.name); continue; }
+      this.docs.push({ name: f.name, text });
     }
     this.chips();
+    if (!skipped.length) return;
+    const note = this.el.querySelector<HTMLElement>(".heard")!;
+    note.textContent = `Not attached: ${skipped.join(", ")}. Files must be text under 300 KB, or images under 8 MB.`;
+    note.hidden = false;
+    setTimeout(() => (note.hidden = true), 6000);
   }
 
   chips() {
-    drafts.set(this.chat.id, this.files);
+    drafts.set(this.chat.id, { files: this.files, docs: this.docs });
     const box = this.el.querySelector<HTMLElement>(".chips")!;
-    box.innerHTML = this.files.map((f, i) => `<figure><img src="data:${f.mime};base64,${f.data}"><button data-i="${i}">${I.close}</button></figure>`).join("");
-    box.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => { this.files.splice(+b.dataset.i!, 1); this.chips(); }));
+    box.innerHTML = this.files.map((f, i) => `<figure><img src="data:${f.mime};base64,${f.data}"><button data-i="${i}">${I.close}</button></figure>`).join("")
+      + this.docs.map((d, i) => `<figure class="doc" title="${esc(d.name)}">${I.file}<span>${esc(d.name)}</span><button data-d="${i}">${I.close}</button></figure>`).join("");
+    box.querySelectorAll<HTMLButtonElement>("button[data-i]").forEach((b) => b.addEventListener("click", () => { this.files.splice(+b.dataset.i!, 1); this.chips(); }));
+    box.querySelectorAll<HTMLButtonElement>("button[data-d]").forEach((b) => b.addEventListener("click", () => { this.docs.splice(+b.dataset.d!, 1); this.chips(); }));
     this.status();
   }
 
@@ -458,8 +479,8 @@ export class ChatView {
 
   private sent(m: Msg, n: number): Part {
     const long = m.text.length > 700 || m.text.split("\n").length > 12, open = this.opened.has(`u${n}`);
-    return { key: `m${n}`, sig: `${m.text}|${m.images?.length ?? 0}|${open}`, build: () => {
-      const el = node(`<div class="msg user${long && !open ? " clamped" : ""}" data-n="${n}">${(m.images ?? []).map((u) => `<img src="${esc(u)}">`).join("")}<div>${esc(m.text)}</div>${long ? `<button class="more" data-k="u${n}">${open ? "Show less" : "Show more"}</button>` : ""}</div>`);
+    return { key: `m${n}`, sig: `${m.text}|${m.images?.length ?? 0}|${m.docs?.length ?? 0}|${open}`, build: () => {
+      const el = node(`<div class="msg user${long && !open ? " clamped" : ""}" data-n="${n}">${(m.images ?? []).map((u) => `<img src="${esc(u)}">`).join("")}${(m.docs ?? []).map((d) => `<span class="doc">${I.file}${esc(d)}</span>`).join("")}<div>${esc(m.text)}</div>${long ? `<button class="more" data-k="u${n}">${open ? "Show less" : "Show more"}</button>` : ""}</div>`);
       const text = el.querySelector<HTMLElement>(":scope > div")!;
       if (/(^|\s)[@$]|^\//.test(m.text)) text.innerHTML = paint(m.text, true);
       chips(text);
@@ -642,14 +663,14 @@ export class ChatView {
     this.input.placeholder = run ? (run.input ? "Type to answer a running command…" : "Queue your next message…") : fresh ? (code ? "What do you want to build?" : "How can I help?") : "Reply, or !command to run it in your shell";
     const pet = q(".cat");
     if (pet.dataset.who !== c.provider) { pet.dataset.who = c.provider; pet.firstElementChild!.innerHTML = walkerFrames(c.provider); }
-    this.strip.draw(c, run, !!this.input.value || !!this.files.length);
-    const busy = !!run && !this.input.value && !this.files.length;
+    this.strip.draw(c, run, !!this.input.value || !!this.attached);
+    const busy = !!run && !this.input.value && !this.attached;
     const warn = blocked(c, this.input.value);
     q(".warn").textContent = warn;
     q(".warn").hidden = !warn;
     put(q(".send"), busy ? I.stop : I.send);
     q(".send").title = busy ? "Stop" : run && !run.input ? "Queue message" : "Send";
-    q(".send").classList.toggle("idle", !busy && !this.input.value.trim() && !this.files.length);
+    q(".send").classList.toggle("idle", !busy && !this.input.value.trim() && !this.attached);
     const meter: string[] = [];
     for (const { label, used } of windows(c.provider)) {
       meter.push(`<span title="${label}: ${Math.round((1 - used) * 100)}% left — click for limits and resets">${label}<b><u style="width:${(1 - used) * 100}%"></u></b></span>`);
@@ -674,12 +695,13 @@ export class ChatView {
       this.fit();
       return;
     }
-    if (!text && !this.files.length) return;
+    if (!text && !this.attached) return;
     this.input.value = "";
     this.fit();
     if (command(this.chat, text)) return;
-    const item = { text, files: this.files };
+    const item = { text, files: this.files, docs: this.docs };
     this.files = [];
+    this.docs = [];
     this.chips();
     if (!run) return dispatch(this.chat, item);
     enqueue(this.chat.id, item);
@@ -687,11 +709,11 @@ export class ChatView {
   }
 }
 
-function dispatch(chat: Chat, { text, files }: Queued) {
+function dispatch(chat: Chat, { text, files, docs }: Queued) {
   // a message going out is what you want to see
   views.forEach((v) => v.chat.id === chat.id && requestAnimationFrame(() => { v.landed = v.stuck = true; v.log.scrollTop = v.log.scrollHeight; }));
   if (text.startsWith("!")) shell(chat, text.slice(1).trim());
-  else void turn(chat, text || "Describe the attached image.", files);
+  else void turn(chat, text || `Describe the attached ${files.length ? "image" : "file"}.`, files, docs);
 }
 
 /** A message from your phone or another browser. No `!command`: that stays at this computer. */
@@ -810,7 +832,7 @@ const hostFor = (chat: Chat): Host => ({
 });
 
 /** Sends a message and resolves once the reply is over: true if it ended well. */
-export async function turn(chat: Chat, prompt: string, images: Turn["images"] = []): Promise<boolean> {
+export async function turn(chat: Chat, prompt: string, images: Turn["images"] = [], docs: Doc[] = []): Promise<boolean> {
   const present = (key: string) => installed().some((p) => p.key === key);
   if (!present(chat.provider)) {
     chat.messages.push({ role: "error", text: `${PROVIDERS[chat.provider]?.label ?? chat.provider} isn't installed — pick another model.` });
@@ -823,7 +845,7 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
   const at = chat.messages.length;
   // a finished list belongs to the last request
   if (chat.todos?.every((t) => t.status === "completed")) chat.todos = undefined;
-  chat.messages.push({ role: "user", text: prompt, images: images.map((i) => `data:${i.mime};base64,${i.data}`) });
+  chat.messages.push({ role: "user", text: prompt, images: images.map((i) => `data:${i.mime};base64,${i.data}`), docs: docs.map((d) => d.name) });
   chat.settled = undefined;
   let stopped = false, stop = () => {};
   const run: Running = { label: chat.title, since: Date.now(), phase: "Thinking", stop: () => { stopped = true; withdraw(chat.id); stop(); } };
@@ -855,7 +877,8 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
       const key = chat.provider, provider = PROVIDERS[key];
       if (state.settings.handoff && isSpent(key) && (await handOver("is out of usage"))) continue;
       const session = provider.resumes ? chat.sessions[key] ?? "" : "";
-      const full = await expand(chat, prompt);
+      const full = await expand(chat, prompt) + docs.map((d) =>
+        `\n\n[The user attached a file, “${d.name}”.]\n<file name="${d.name.replace(/"/g, "")}">\n${d.text}\n</file>`).join("");
       const send = session ? full : transcript(chat.messages.slice(0, at), full) + (tried.size ? progress(chat.messages.slice(at + 1), chat.todos) : "");
       const emit = (e: Ev) => {
         if (e.kind === "session") chat.sessions[key] = e.id;
@@ -938,7 +961,7 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
   if (answer) learn(chat, prompt, answer);
   // a plan that ran out is tried again when it comes back
   if (limit && failed && state.settings.resumeQueue && exhausted(chat.provider)) {
-    enqueue(chat.id, { text: answer ? "Continue where you left off." : prompt, files: answer ? [] : images }, true);
+    enqueue(chat.id, { text: answer ? "Continue where you left off." : prompt, files: answer ? [] : images, docs: answer ? [] : docs }, true);
     waiting.set(chat.id, chat.provider);
     chat.messages.push({ role: "note", text: `Queued to try again when ${PROVIDERS[chat.provider].label} resets, in ${until(Math.max(...windows(chat.provider).map((w) => (w.used >= 0.999 ? w.resets : 0))))}` });
     save();

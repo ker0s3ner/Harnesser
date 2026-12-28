@@ -3,7 +3,7 @@ import { FileChange } from "./diff";
 import { recall } from "./memory";
 import { CustomAgent, customAgents, foundPrograms, PROVIDERS, Todo, words } from "./providers";
 
-export type Msg = { role: "user" | "assistant" | "tool" | "thought" | "error" | "shell" | "note"; text: string; provider?: string; model?: string; at?: number; images?: string[];
+export type Msg = { role: "user" | "assistant" | "tool" | "thought" | "error" | "shell" | "note"; text: string; provider?: string; model?: string; at?: number; images?: string[]; docs?: string[];
   took?: number; changes?: FileChange[]; // on the user's message: how its reply went
   call?: string; done?: boolean; failed?: boolean; detail?: string; diff?: boolean; output?: string }; // on a tool's: what it was asked and what came back
 export type Kind = "chat" | "code";

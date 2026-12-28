@@ -49,7 +49,13 @@ pub fn install() {
         if fs::write(&file, SHIM).and_then(|_| fs::set_permissions(&file, fs::Permissions::from_mode(0o755))).is_err() { return; }
     }
     if fs::write(zsh.join(".zshenv"), ZSHENV).is_err() { return; }
-    if let Some(own) = std::env::var_os("ZDOTDIR") { std::env::set_var("HX_ZDOTDIR", own); }
+    // started from our own terminal, or restarted, ZDOTDIR is already ours: keeping it as yours would make .zshenv source itself
+    match std::env::var_os("ZDOTDIR") {
+        Some(own) if own != zsh => std::env::set_var("HX_ZDOTDIR", own),
+        Some(_) => {}
+        None => std::env::remove_var("HX_ZDOTDIR"),
+    }
+    if std::env::var_os("HX_ZDOTDIR").is_some_and(|d| d == zsh) { std::env::remove_var("HX_ZDOTDIR"); }
     std::env::set_var("ZDOTDIR", zsh);
     std::env::set_var("HX_OPEN_DIR", spool);
     std::env::set_var("BROWSER", bin.join("harnesser-open"));
