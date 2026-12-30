@@ -1,9 +1,10 @@
 // A chat: transcript and composer. Used by the main column and by side chats.
+import { mayDrift, split } from "./split";
 import { ask, drawApproval, granted, withdraw } from "./approvals";
 import { pickFolder } from "./projects";
 import { invoke, onProc, uid } from "./api";
 import { I } from "./icons";
-import { esc, render } from "./md";
+import { blocks, esc, render } from "./md";
 import { extract } from "./extract";
 import { contexts, Item, menuAt } from "./menu";
 import { decorate, Actions } from "./blocks";
@@ -21,7 +22,7 @@ import { Act, strip } from "./strip";
 import { cap, effortsFor, fullName, loadCatalog, modelName } from "./picker";
 import { asset } from "./asset";
 import { giftsHtml } from "./gifts";
-import { changesCard, fillDiff, parsePatch } from "./diff";
+import { changesCard, fillDiff, parsePatch, shelve } from "./diff";
 import { documentCards, madeCard } from "./made";
 import { lasted, replies, summary } from "./turns";
 import { exhausted, refreshCodex, until, windows } from "./usage";
@@ -285,7 +286,7 @@ export class ChatView {
     this.status();
   }
 
-  fill(box: HTMLDetailsElement) { fillDiff(box, this.chat.messages[+box.dataset.turn!]?.changes?.[+box.dataset.file!]); }
+  fill(box: HTMLDetailsElement) { void fillDiff(box, this.chat.messages[+box.dataset.turn!]?.changes?.[+box.dataset.file!]); }
 
   destroy() { views.delete(this); clearInterval(this.tick); this.strip.stop(); this.el.remove(); }
   focus() { this.input.focus(); }
@@ -373,7 +374,6 @@ export class ChatView {
   /** A button on the line above the message box. */
   async act(act: Act, anchor: Element) {
     const chat = this.chat, say = (prompt: string) => { if (!running.has(chat.id)) void turn(chat, prompt); };
-    const review = () => dispatchEvent(new CustomEvent("review", { detail: chat.id }));
     if (act === "stop") running.get(chat.id)?.stop();
     if (act === "continue") say("Continue where you left off. Check the current state of the files before redoing anything.");
     if (act === "retry") {
@@ -382,9 +382,7 @@ export class ChatView {
     }
     if (act === "model") ui.modelPicker(chat, anchor);
     if (act === "answer") this.el.querySelector<HTMLElement>(".approval button.primary")?.focus();
-    if (act === "review") review();
     if (act === "build") { chat.plan = false; save(); say("Go ahead and build the plan."); }
-    if (act === "commit") say("Commit the current changes with a clear, accurate commit message. Do not push.");
   }
 
   fit() {
@@ -539,7 +537,10 @@ export class ChatView {
       if (show && foldable && !unfolded && answered && i < lastWork && said.length === 1) return;
       said.forEach((piece, j) => {
         if (!piece.body.trim()) return;
-        parts.push({ key: `t${s.text![0][1]}.${j}`, sig: piece.body, build: () => (piece.widget ? widget(piece.body, ui.preview) : this.prose(piece.body)) });
+        const key = `t${s.text![0][1]}.${j}`;
+        parts.push(piece.widget ? { key, sig: piece.body, build: () => widget(piece.body, ui.preview) }
+          : { key, sig: "", build: () => node('<div class="prose"></div>'),
+              parts: blocks(piece.body).map((b, k) => ({ key: `b${k}`, sig: b, build: () => this.block(b) })) });
       });
     });
 
@@ -564,9 +565,9 @@ export class ChatView {
     };
   }
 
-  /** One stretch of the assistant's words. */
-  private prose(text: string): HTMLElement {
-    const el = node(`<div class="prose">${render(text)}</div>`);
+  /** One paragraph, list, table or fence of the assistant's words. */
+  private block(text: string): HTMLElement {
+    const el = node(`<div class="block">${render(text)}</div>`);
     const actions: Actions = { preview: ui.preview, run: this.chat.kind === "code" ? (command) => ui.terminal(this.chat.cwd, command) : undefined };
     decorate(el, actions);
     documentCards(el);
@@ -579,7 +580,7 @@ export class ChatView {
   /** Copy, quote, retry, the reply's sources and who wrote it: rebuilt only when one of those changes. */
   private footer(el: HTMLElement, who: string, show: boolean) {
     const found = new Map<string, Source>();
-    el.querySelectorAll<HTMLElement>(":scope > .prose[data-sources]").forEach((p) => (JSON.parse(p.dataset.sources!) as Source[]).forEach((s) => found.set(s.url, s)));
+    el.querySelectorAll<HTMLElement>(":scope > .prose > .block[data-sources]").forEach((p) => (JSON.parse(p.dataset.sources!) as Source[]).forEach((s) => found.set(s.url, s)));
     let bar = el.querySelector<HTMLElement>(":scope > .actions");
     if (!show) return void bar?.remove();
     bar ??= node('<div class="actions"></div>');
@@ -715,7 +716,33 @@ function dispatch(chat: Chat, { text, files, docs }: Queued) {
   // a message going out is what you want to see
   views.forEach((v) => v.chat.id === chat.id && requestAnimationFrame(() => { v.landed = v.stuck = true; v.log.scrollTop = v.log.scrollHeight; }));
   if (text.startsWith("!")) shell(chat, text.slice(1).trim());
+  else if (mayDrift(chat, text)) void elsewhere(chat, text, files, docs);
   else void turn(chat, text || `Describe the attached ${files.length ? "image" : "file"}.`, files, docs);
+}
+
+/** Split Threads: settles which chat a message belongs in before sending it. */
+async function elsewhere(chat: Chat, text: string, files: Queued["files"], docs: Doc[] = []) {
+  let stopped = false;
+  // counts as running, so that what you send meanwhile waits its turn
+  running.set(chat.id, { label: chat.title, since: Date.now(), phase: "Checking which project this is", stop: () => { stopped = true; } });
+  changed(chat);
+  ui.refresh();
+  const target = await split(chat, text, () => stopped).catch(() => chat);
+  running.delete(chat.id);
+  if (!chatById(chat.id)) return;
+  if (stopped) {
+    // nothing was sent: the message goes back to where you can edit it
+    enqueue(chat.id, { text, files, docs }, true);
+    changed(chat);
+    ui.refresh();
+    return;
+  }
+  if (target !== chat) {
+    if (ui.active() === chat.id) ui.show(target);
+    changed(chat);
+    setTimeout(() => drain(chat));
+  }
+  void turn(target, text, files, docs);
 }
 
 /** A message from your phone or another browser. No `!command`: that stays at this computer. */
@@ -949,7 +976,7 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
   if (before && after && after.tree !== before.tree) {
     const patch = await invoke<string>("git_changes", { top: after.top, from: before.tree, to: after.tree }).catch(() => "");
     const files = parsePatch(patch);
-    if (files.length) asked.changes = files;
+    if (files.length) { await shelve(files); asked.changes = files; }
   }
   if (answer) {
     const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");

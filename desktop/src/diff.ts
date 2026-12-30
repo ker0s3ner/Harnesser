@@ -1,8 +1,9 @@
 // Patches, read and drawn: the files a reply changed, and the changed lines of each.
+import { invoke } from "./api";
 import { icon } from "./chips";
 import { esc } from "./md";
 
-export type FileChange = { path: string; status: "A" | "D" | "R" | "M"; binary?: boolean; add: number; del: number; patch: string };
+export type FileChange = { path: string; status: "A" | "D" | "R" | "M"; binary?: boolean; add: number; del: number; patch: string; ref?: string };
 
 export function parsePatch(patch: string): FileChange[] {
   return patch.split(/^diff --git /m).slice(1, 101).map((chunk) => {
@@ -45,6 +46,20 @@ export function changesCard(files: FileChange[], turn: number): string {
     ${files.slice(0, 3).map(row).join("")}${rest.length ? `<div class="rest">${rest.map((f, i) => row(f, i + 3)).join("")}</div><details class="more"><summary><span>Show ${rest.length} more</span><span>Show less</span></summary></details>` : ""}</div>`;
 }
 
-export function fillDiff(box: HTMLDetailsElement, file?: FileChange) {
-  if (box.open && file && !box.querySelector(".diff")) box.insertAdjacentHTML("beforeend", file.patch ? diffRows(file.patch) : '<p class="none">No text changes to show.</p>');
+export async function fillDiff(box: HTMLDetailsElement, file?: FileChange) {
+  if (!box.open || !file || box.querySelector(".diff, .none")) return;
+  const patch = file.ref ? await invoke<string>("blob_get", { name: file.ref }).catch(() => "") : file.patch;
+  if (!box.querySelector(".diff, .none")) box.insertAdjacentHTML("beforeend", patch ? diffRows(patch) : '<p class="none">No text changes to show.</p>');
+}
+
+/** Moves patches out of the chat into their own files: the chats are rewritten on every change, patches never change.
+ * A patch leaves the chat only once its file is written. */
+export async function shelve(files: FileChange[]): Promise<boolean> {
+  let moved = false;
+  for (const f of files) {
+    if (!f.patch) continue;
+    const ref = await invoke<string>("blob_put", { text: f.patch }).catch(() => "");
+    if (ref) { f.ref = ref; f.patch = ""; moved = true; }
+  }
+  return moved;
 }

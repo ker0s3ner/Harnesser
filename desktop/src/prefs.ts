@@ -64,7 +64,7 @@ const GROUPS: [string, [string, string, string][]][] = [
   ["", [["general", "General", "gear"], ["appearance", "Appearance", "eye"], ["chat", "Chat", "chat"], ["shortcuts", "Keybindings", "tasks"]]],
   ["Agents", [["providers", "Providers", "shield"], ["models", "Models", "file"], ["voice", "Voice", "mic"], ["memory", "Memory", "memory"], ["rules", "Rules", "note"], ["permissions", "Permissions", "shield"], ["terminal", "Terminal", "terminal"], ["browser", "Browser", "globe"]]],
   ["Code", [["projects", "Projects", "folder"], ["source", "Source control", "branch"]]],
-  ["App", [["remote", "Phone & web", "globe"], ["data", "Maintenance", "retry"], ["about", "About", "note"], ["archive", "Archive", "file"]]],
+  ["App", [["remote", "Phone & web", "globe"], ["data", "Maintenance", "retry"], ["experimental", "Experimental", "gear"], ["about", "About", "note"], ["archive", "Archive", "file"]]],
 ];
 const TABS = GROUPS.flatMap(([, tabs]) => tabs);
 const FONTS = ["Helvetica Neue", "Avenir Next", "Verdana", "Georgia", "Segoe UI"], MONOS = ["SF Mono", "Menlo", "Monaco", "Courier New", "Consolas"];
@@ -133,7 +133,7 @@ export function preferences(tab = "general") {
   const words: Record<string, string> = { general: "start folder assistant notifications sidebar confirmations delete order", appearance: "theme accent font size wrap compact background wallpaper",
     chat: "name enter send tool calls", shortcuts: "keyboard shortcuts keys", providers: "claude codex gemini opencode ollama sign in model update", memory: "facts topics import remember forget",
     rules: "instructions", permissions: "bypass sandbox yolo", terminal: "text size", browser: "search engine home page", projects: "folders", source: "github gitlab token issues pull requests",
-    data: "export import delete chats chatgpt claude gemini codex", remote: "phone android web browser remote tailscale qr pair", models: "ollama hugging face download gguf local", voice: "dictation microphone speech whisper language", about: "version updates", archive: "archived chats restore" };
+    data: "export import delete chats chatgpt claude gemini codex", remote: "phone android web browser remote tailscale qr pair", models: "ollama hugging face download gguf local", voice: "dictation microphone speech whisper language", experimental: "beta preview split threads project diversion", about: "version updates", archive: "archived chats restore" };
   d.el.querySelector<HTMLInputElement>("nav input")!.addEventListener("input", (e) => {
     const q = (e.target as HTMLInputElement).value.trim().toLowerCase();
     d.el.querySelectorAll<HTMLElement>("[data-tab]").forEach((b) => { b.hidden = !!q && !`${b.textContent} ${words[b.dataset.tab!]}`.toLowerCase().includes(q); });
@@ -273,6 +273,8 @@ export function preferences(tab = "general") {
       field("Chats", `${state.chats.filter((c) => c.messages.length).length} saved. Shared folder: ~/.config/aiterm`, `<button id="export">Copy all as JSON</button>`) +
       field("Terminal version", "Bring over chats made in the terminal app.", `<button id="reimport">Import chats</button>`) +
       field("Delete all chats", "Memory and files on disk are kept.", `<button class="warn" id="wipe">Delete…</button>`) + IMPORT_CHATS;
+    if (name === "experimental") html += `<p class="none">Newer features that may still change. Turn one off if it gets in your way.</p>` +
+      field("Split Threads", "When a chat moves on to another of your projects, carry on in a new thread filed there, starting from where it changed. Checked only when a message names another project, with one short request to the chat's model. Works with Claude, Codex, Ollama and LM Studio.", toggle("splitThreads"));
     if (name === "about") html += field("Harnesser", `Version ${esc(await invoke<string>("app_version").catch(() => ""))}`, `<button id="whatsnew">What's new</button><button id="check">Check for updates</button>`) +
       field("Check automatically", "Looks on GitHub for a newer release.", toggle("autoUpdate")) + field("This computer", `${env.os} ${env.arch}`, "") +
       field("Found", installed().map((p) => p.label).join(", ") || "No assistants", "") + field("Home", shortPath(env.home), "");

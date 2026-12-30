@@ -43,7 +43,6 @@ export const extension = (name: string) => (name.includes(".") ? name.slice(name
 export const kindOf = (name: string): Kind => KINDS[extension(name)] ?? "other";
 export const isText = (kind: Kind) => TEXT.has(kind);
 /** Whether the editor opens it drawn rather than as source. A component is usually being worked on, not shown. */
-export const drawnFirst = (kind: Kind) => !TEXT.has(kind) || (kind !== "react" && kind !== "page");
 export const LABELS: Partial<Record<Kind, string>> = { sheet: "Spreadsheet", table: "Table", docx: "Document", odt: "Document", slides: "Presentation", pdf: "PDF",
   notebook: "Notebook", markdown: "Document", page: "Web page", react: "Component", mermaid: "Diagram", svg: "Drawing", image: "Picture", audio: "Audio", video: "Video", iwork: "iWork file", archive: "Archive" };
 

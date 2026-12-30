@@ -1,5 +1,5 @@
 import { invoke, uid } from "./api";
-import { FileChange } from "./diff";
+import { FileChange, shelve } from "./diff";
 import { recall } from "./memory";
 import { CustomAgent, customAgents, foundPrograms, PROVIDERS, Todo, words } from "./providers";
 
@@ -27,6 +27,7 @@ const DEFAULTS = {
   mode: "code" as "code" | "chat", yolo: false, memory: true, instructions: "",
   autoName: true, enterSends: true, showTools: true,
   handoff: true, resumeQueue: true, fast: false, favorites: [] as string[], resetNotice: true, readNews: [] as string[], localFallback: false, localModel: "", localContext: 16384, memoryGenerate: true, memoryNotes: true, memoryAll: true, notesSeen: {} as Record<string, string>, settleDays: 3,
+  splitThreads: false, // experimental
   termFontSize: 13, search: "https://duckduckgo.com/?q=", homepage: "",
   remote: "off" as "off" | "local" | "tailscale" | "lan", // Harnesser Web
   agents: [] as CustomAgent[], // your own, on top of the catalogue
@@ -194,9 +195,19 @@ export async function load() {
     if (!mine.settings?.memoryAll) state.settings.memoryGenerate = true;
     for (const c of state.chats) c.kind ??= kindOf(c);
     await lookForAgents();
+    void shelveOld();
     return;
   }
   await importTerminalChats();
+}
+
+/** Chats saved before patches had their own files. The old store is copied aside first. */
+async function shelveOld() {
+  const old = state.chats.flatMap((c) => c.messages).filter((m) => m.changes?.some((f) => f.patch));
+  if (!old.length || !(await invoke("store_backup").then(() => true, () => false))) return;
+  let moved = false;
+  for (const m of old) moved = (await shelve(m.changes!)) || moved;
+  if (moved) save();
 }
 
 export async function importTerminalChats(): Promise<number> {

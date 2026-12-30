@@ -40,4 +40,28 @@ export function render(src: string): string {
   return html.replace(/@@M(\d+)@@/g, (_, i) => math[+i] ?? "");
 }
 
+const split = new Map<string, string[]>();
+/** A reply cut into top-level blocks, so that while it streams only the growing one is drawn again. */
+export function blocks(src: string): string[] {
+  const known = split.get(src);
+  if (known) return known;
+  const tokens = marked.lexer(src);
+  const out: string[] = [];
+  let held = "";
+  // a link defined in one block and used in another only works if they are drawn together
+  if (tokens.some((t) => t.type === "def")) out.push(src);
+  else for (const t of tokens) {
+    held += t.raw;
+    // a formula with a blank or "=" line in it must not be cut in two
+    const prose = held.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, "");
+    if ((prose.split("$$").length - 1) % 2 || prose.split("\\[").length > prose.split("\\]").length) continue;
+    if (held.trim()) out.push(held);
+    held = "";
+  }
+  if (held.trim()) out.push(held);
+  if (split.size > 800) split.clear();
+  split.set(src, out);
+  return out;
+}
+
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

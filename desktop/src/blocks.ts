@@ -62,9 +62,12 @@ export const toCsv = (rows: string[][]) => rows.map((r) => r.map((c) => {
 function table(el: HTMLTableElement) {
   const box = document.createElement("div");
   box.className = "tablebox";
-  box.innerHTML = '<div class="tablescroll"></div>';
+  // built by hand: from a string, WebKit hands back the last table's wrapper with that table still in it
+  const scroll = document.createElement("div");
+  scroll.className = "tablescroll";
+  box.append(scroll);
   el.replaceWith(box);
-  box.firstElementChild!.append(el);
+  scroll.append(el);
   const put = (text: string) => navigator.clipboard.writeText(text);
   box.append(tool(I.copy, "Copy table", (b) => menuAt(b, [
     { label: "Copy as Markdown", run: () => put(toMarkdown(rowsOf(el))) },

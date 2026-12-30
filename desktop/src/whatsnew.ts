@@ -8,6 +8,24 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.6.0", groups: [
+    ["New", [
+      "Markdown files open as a finished page that you can type straight into: the block with the cursor shows its source.",
+      "All text files open ready to edit.",
+      "Split Threads (experimental, off until you turn it on in Settings → Experimental): when a chat moves on to another of your projects, it carries on in a new thread filed there.",
+    ]],
+    ["Faster", [
+      "Long chats scroll and stream more smoothly.",
+      "File changes are stored outside the chat history, so saving chats is much lighter. A copy of your old history is kept as desktop.json.bak.",
+    ]],
+    ["Fixed", [
+      "Long replies over your own background no longer paint blank or smear while scrolling.",
+      "A second table in a reply no longer picks up the one before it.",
+    ]],
+    ["Changed", [
+      "The “Done” line with its Review and Commit buttons under finished replies is gone.",
+    ]],
+  ] },
   { version: "1.5.0", groups: [
     ["New", [
       "Attach PDF, Word, Excel, PowerPoint, OpenDocument, notebook and zip files. Their text is sent with your message; pictures inside them are not.",

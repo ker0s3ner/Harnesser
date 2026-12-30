@@ -81,6 +81,9 @@ export async function invoke<T = any>(command: string, args: any = {}): Promise<
       case "env_info": return { os: "macos", arch: "aarch64", home: HOME, scratch: `${HOME}/chat`, bins: ["claude", "codex", "gemini", "agy", "opencode", "ollama", "qwen", "git"] };
       case "store_read": if (args.name in store) return store[args.name]; throw "not there";
       case "store_write": store[args.name] = args.text; return;
+      case "store_backup": return;
+      case "blob_put": { const name = String(Object.keys(store).length).padStart(32, "0"); store[name] = args.text; return name; }
+      case "blob_get": return store[args.name];
       case "app_version": return "1.1.0";
       case "acp_allow": return [];
       case "remote_info": case "remote_set": case "remote_forget": return { on: false, url: "", link: "" };

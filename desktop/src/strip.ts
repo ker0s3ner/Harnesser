@@ -11,7 +11,7 @@ import { exhausted, until, windows } from "./usage";
 import { working } from "./worklog";
 import "./strip.css";
 
-export type Act = "stop" | "continue" | "retry" | "model" | "review" | "commit" | "answer" | "build";
+export type Act = "stop" | "continue" | "retry" | "model" | "answer" | "build";
 export type Mood = "ready" | "listening" | "asleep" | "working" | "thinking" | "asking" | "done" | "stopped" | "error" | "spent";
 type Now = { mood: Mood; text: string; acts: [Act, string][] };
 type Run = { since: number; phase?: string } | undefined;
@@ -50,8 +50,7 @@ export function standing(chat: Chat, run: Run, typed: boolean): Now {
   if (left) return { mood: "stopped", text: `Stopped with ${left} task${left > 1 ? "s" : ""} left`, acts: [["continue", "Continue"]] };
   if (chat.plan && PLANS.has(chat.provider) && last.role === "assistant") return { mood: "asking", text: "Plan ready", acts: [["build", "Build it"]] };
   const took = [...chat.messages].reverse().find((m) => m.role === "user")?.took;
-  const changed = [...chat.messages].reverse().find((m) => m.role === "user")?.changes?.length;
-  return { mood: quiet ? "asleep" : "done", text: `Done${took ? ` in ${lasted(took)}` : ""} · ${ago(chat.updated)}`, acts: changed ? [["review", "Review"], ["commit", "Commit"]] : [] };
+  return { mood: quiet ? "asleep" : "done", text: `Done${took ? ` in ${lasted(took)}` : ""} · ${ago(chat.updated)}`, acts: [] };
 }
 
 export function strip(on: (act: Act, anchor: Element) => void) {

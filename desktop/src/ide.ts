@@ -8,11 +8,12 @@ import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view
 import { tags as t } from "@lezer/highlight";
 import { invoke } from "./api";
 import { I } from "./icons";
+import { live } from "./live";
 import { esc, render } from "./md";
 import { confirmBox, contexts, Item, menuAt } from "./menu";
 import { shortPath, ui } from "./state";
 import { looksLikeArtifact } from "./artifact";
-import { drawnFirst, isText, kindOf, Source, view as viewFile } from "./viewer";
+import { isText, kindOf, Source, view as viewFile } from "./viewer";
 
 type Entry = { name: string; dir: boolean };
 type Doc = { path: string; kind: "text" | "image" | "view"; saved: string; state: EditorState; preview: boolean };
@@ -144,8 +145,9 @@ export function ide(el: HTMLElement, root: string, terminal: (cwd: string) => vo
   };
 
   const language = new Compartment();
-  const extensions = () => [
-    lineNumbers(), history(), drawSelection(), indentOnInput(), bracketMatching(), highlightSelectionMatches(), EditorView.lineWrapping,
+  const extensions = (path: string) => [
+    // a README reads as a page and is still typed into; other files keep their line numbers
+    kindOf(path) === "markdown" ? live(browse) : lineNumbers(), history(), drawSelection(), indentOnInput(), bracketMatching(), highlightSelectionMatches(), EditorView.lineWrapping,
     syntaxHighlighting(colours), language.of([]),
     keymap.of([{ key: "Mod-s", preventDefault: true, run: () => { void write(); return true; } }, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
     EditorView.updateListener.of((u) => {
@@ -191,9 +193,8 @@ export function ide(el: HTMLElement, root: string, terminal: (cwd: string) => vo
     const doc: Doc = { path, kind: ext(path) in PICTURES ? "image" : kind !== "other" && !isText(kind) ? "view" : "text", saved: "", state: EditorState.create(), preview: false };
     if (doc.kind === "text") {
       try {
-        doc.state = EditorState.create({ doc: await invoke<string>("agent_read", { root, path: rel(path) }), extensions: extensions() });
+        doc.state = EditorState.create({ doc: await invoke<string>("agent_read", { root, path: rel(path) }), extensions: extensions(path) });
         doc.saved = doc.state.doc.toString();
-        doc.preview = drawable(doc) && drawnFirst(kind);
       } catch (e) {
         if (!/not a text file|too large/.test(String(e))) { view?.destroy(); view = null; active = null; foot.hidden = true; drawTabs(); hint(esc(String(e))); return; }
         doc.kind = "view";
@@ -242,7 +243,7 @@ export function ide(el: HTMLElement, root: string, terminal: (cwd: string) => vo
       if (d.kind !== "text" || changed(d)) continue;
       const disk = await invoke<string>("agent_read", { root, path: rel(d.path) }).catch(() => null);
       if (disk === null) continue;
-      const next = EditorState.create({ doc: disk, extensions: extensions() });
+      const next = EditorState.create({ doc: disk, extensions: extensions(d.path) });
       if (next.doc.toString() === d.saved) continue;
       d.state = next;
       d.saved = next.doc.toString();

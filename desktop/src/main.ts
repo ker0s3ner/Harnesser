@@ -200,7 +200,6 @@ async function boot() {
   addEventListener("draft", (e) => { view.input.value = (e as CustomEvent<string>).detail; view.input.dispatchEvent(new Event("input")); view.focus(); });
   addEventListener("contextmenu", rightClick);
   addEventListener("overlays", side.sync);
-  addEventListener("review", () => side.open("changes"));
   addEventListener("resize", side.sync);
   addEventListener("setup", onboarding);
   addEventListener("wipe", () => { [...state.chats].forEach(removeChat); });

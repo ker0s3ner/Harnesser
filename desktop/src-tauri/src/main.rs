@@ -49,7 +49,7 @@ fn main() {
             browser::browser_open, browser::browser_bounds, browser::browser_nav, browser::browser_close, browser::browser_eval,
             agent::agent_read, agent::agent_bytes, agent::agent_export, agent::agent_write, agent::agent_list, agent::agent_search, agent::agent_open, agent::agent_thumbnail,
             sim::sim_list, sim::sim_boot, sim::sim_shot, sim::sim_action,
-            store::store_read, store::store_write, store::memory_append, store::chat_log,
+            store::store_read, store::store_write, store::store_backup, store::blob_put, store::blob_get, store::memory_append, store::chat_log,
             store::import_scan, logs::log_list, logs::log_read, store::save_image, store::fs_list, store::fs_read, store::codex_limits,
             usage::usage_scan, usage::usage_prices, codex::codex_account, codex::codex_reset, news::news, titles::page_title, changes::git_snapshot, changes::git_changes,
             trackers::tracker_save, trackers::tracker_forget, trackers::tracker_status, trackers::tracker_items,

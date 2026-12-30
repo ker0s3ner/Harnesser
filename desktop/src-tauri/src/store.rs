@@ -1,6 +1,7 @@
 //! Files under ~/.config/aiterm, shared with the terminal version.
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::PathBuf};
 use crate::procs::home;
 
@@ -24,6 +25,38 @@ pub fn store_write(name: String, text: String) -> Result<(), String> {
     let tmp = path.with_extension("tmp"); // write then rename, so a crash can't truncate the file
     fs::write(&tmp, text).map_err(|e| e.to_string())?;
     fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
+/// A copy of the chats from before patches moved out of them. Made once, never overwritten.
+#[tauri::command]
+pub fn store_backup() -> Result<(), String> {
+    let (from, to) = (dir().join("desktop.json"), dir().join("desktop.json.bak"));
+    if to.exists() { return Ok(()); }
+    fs::copy(from, to).map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn blob(name: &str) -> Result<PathBuf, String> {
+    if name.len() != 32 || !name.chars().all(|c| c.is_ascii_hexdigit()) { return Err("not a blob".into()); }
+    Ok(dir().join("diffs").join(name))
+}
+
+/// Text that never changes, kept under the hash of what it says.
+#[tauri::command(async)]
+pub fn blob_put(text: String) -> Result<String, String> {
+    let name: String = Sha256::digest(text.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect();
+    let path = blob(&name)?;
+    if !path.exists() {
+        fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        fs::rename(tmp, path).map_err(|e| e.to_string())?;
+    }
+    Ok(name)
+}
+
+#[tauri::command(async)]
+pub fn blob_get(name: String) -> Result<String, String> {
+    fs::read_to_string(blob(&name)?).map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
