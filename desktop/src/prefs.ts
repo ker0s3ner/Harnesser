@@ -17,6 +17,7 @@ import { download } from "./voice";
 import { facts } from "./memory";
 import { memoryView } from "./memoryview";
 import { SECRET } from "./topics";
+import { editLayout } from "./layout";
 import { applyBackground, BACKGROUNDS, cssFor, hasPicture, pictureKind, setPicture } from "./background";
 import { DEFAULT_SETTINGS, editNodes, env, foldersOf, importTerminalChats, installed, nodes, save, shortPath, state, Settings, ui, usable, lookForAgents } from "./state";
 
@@ -45,6 +46,15 @@ export function applyLook() {
   s.monoFont ? root.setProperty("--mono-font", `"${s.monoFont}", ui-monospace, monospace`) : root.removeProperty("--mono-font");
   root.setProperty("--mono-size", s.monoSize + "px");
   root.setProperty("--side", s.sideWidth + "px");
+  root.setProperty("--col", s.colWidth + "px");
+  root.setProperty("--col-at", String(s.colAt / 100));
+  root.setProperty("--lift", s.boxLift + "px");
+  root.setProperty("--start-y", s.startY + "vh");
+  root.setProperty("--sun-x", s.sunX + "vw");
+  root.setProperty("--sun-y", s.sunY + "vh");
+  root.setProperty("--sun-size", s.sunSize + "px");
+  document.body.classList.toggle("side-right", s.sideRight);
+  document.body.classList.toggle("no-sun", s.sunOff);
   document.documentElement.style.setProperty("--accent", s.accent);
   document.documentElement.style.setProperty("--fs", s.fontSize + "px");
   applyBackground();
@@ -130,7 +140,7 @@ export function preferences(tab = "general") {
   d.el.querySelector(".close")!.addEventListener("click", d.close);
   d.el.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab!)));
   // search looks through every page's labels, not just the page names
-  const words: Record<string, string> = { general: "start folder assistant notifications sidebar confirmations delete order", appearance: "theme accent font size wrap compact background wallpaper",
+  const words: Record<string, string> = { general: "start folder assistant notifications sidebar confirmations delete order", appearance: "theme accent font size wrap compact background wallpaper layout move resize",
     chat: "name enter send tool calls", shortcuts: "keyboard shortcuts keys", providers: "claude codex gemini opencode ollama sign in model update", memory: "facts topics import remember forget",
     rules: "instructions", permissions: "bypass sandbox yolo", terminal: "text size", browser: "search engine home page", projects: "folders", source: "github gitlab token issues pull requests",
     data: "export import delete chats chatgpt claude gemini codex", remote: "phone android web browser remote tailscale qr pair", models: "ollama hugging face download gguf local", voice: "dictation microphone speech whisper language", experimental: "beta preview split threads project diversion", about: "version updates", archive: "archived chats restore" };
@@ -184,16 +194,13 @@ export function preferences(tab = "general") {
       `<pre class="sample">function greet(name: string) {\n  return \`Hello, \${name}\`; // 0O 1lI\n}</pre>` +
       field("Word wrap", "Wrap long lines in code blocks.", toggle("wrap")) +
       field("Season", "A sun, falling leaves, snow or grass. Automatic follows the date (northern hemisphere).", select("season", [["auto", "Automatic"], ["spring", "Spring"], ["summer", "Summer"], ["autumn", "Autumn"], ["winter", "Winter"], ["off", "Off"]])) +
+      `<h3>Layout</h3>` +
+      field("Your layout", "Drag and resize the sidebar, the chat, the message box and the background right on the screen.", `<button class="primary" id="editlayout">Edit layout</button>`) +
       `<h3>Background</h3><div class="swatches">${[...BACKGROUNDS, ["color", "Colour"], ["image", "Your own"]].map(([k, l]) =>
         `<button class="swatch ${s.bg === k ? "on" : ""} ${k === "image" && pictureKind() === "video" ? "video" : ""}" data-bg="${k}" style="background-image:${esc(cssFor(k))}" ${k === "image" ? `title="Your picture, GIF or video"` : ""}><span>${l}</span></button>`).join("")}</div>
       <input type="file" id="picture" accept="image/*,image/gif,video/mp4,video/webm,video/quicktime" hidden>` +
       (s.bg === "color" ? field("Background colour", "", `<input type="color" data-set="bgColor" value="${esc(s.bgColor)}">`) : "") +
       (s.bg === "image" ? field("Your picture, GIF or video", "", `<button id="repick">Choose another…</button>`) : "") +
-      (s.bg === "image" || cssFor(s.bg).startsWith("url(") ?
-        field("Size", "Fill the window and crop the edges, or show the whole picture with space around it.", select("bgFit", [["fill", "Fill window"], ["fit", "Whole picture"]])) +
-        field("Zoom", "", `<input type="range" min="50" max="200" data-range="bgZoom" value="${s.bgZoom}">`) +
-        field("Left and right", "", `<input type="range" min="0" max="100" data-range="bgX" value="${s.bgX}">`) +
-        field("Up and down", "", `<input type="range" min="0" max="100" data-range="bgY" value="${s.bgY}">`) : "") +
       (s.bg !== "none" ? field("Fade", "How much the background is toned down behind text.", `<input type="range" min="0" max="95" data-range="bgDim" value="${s.bgDim}">`) +
         field("Blur", "", `<input type="range" min="0" max="30" data-range="bgBlur" value="${s.bgBlur}">`) +
         field("Glass panels", "Let the background show through the sidebar and boxes.", toggle("glass")) +
@@ -406,6 +413,7 @@ export function preferences(tab = "general") {
       s.bg = el.dataset.bg; changed(); show(name);
     });
     on("#repick", "click", choosePicture);
+    on("#editlayout", "click", () => { d.close(); editLayout(); });
     on("#picture", "change", async (el) => {
       if (!el.files?.[0]) return;
       try { await setPicture(el.files[0]); s.bg = "image"; changed(); show(name); }

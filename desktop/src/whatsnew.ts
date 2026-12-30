@@ -8,6 +8,14 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.6.2", groups: [
+    ["New", [
+      "Edit layout (Settings → Appearance, or right-click the window): drag and resize things right on the screen. Move the background and scroll to zoom it, put the sidebar on either side, set the width and place of the chat, raise the message box, and move or hide the summer sun.",
+    ]],
+    ["Changed", [
+      "The background’s size and position sliders are replaced by Edit layout.",
+    ]],
+  ] },
   { version: "1.6.1", groups: [
     ["New", [
       "Resize your background in Settings → Appearance: fill the window or show the whole picture, zoom it, and move it left, right, up or down.",

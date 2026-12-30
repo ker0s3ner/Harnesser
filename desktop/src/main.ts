@@ -25,6 +25,7 @@ import { teamPage, watchTeam } from "./team";
 import { greetUpdate } from "./whatsnew";
 import { loadCatalog, modelPicker } from "./picker";
 import { refreshUsage } from "./usage";
+import { editLayout } from "./layout";
 import { ACTIONS, applyLook, combo, comboOf, preferences, pretty } from "./prefs";
 import { PROVIDERS } from "./providers";
 import { hostRemote } from "./remote-host";
@@ -122,6 +123,7 @@ function rightClick(e: MouseEvent) {
     { label: "Open terminal", hint: pretty(combo("terminal")), run: actions.terminal },
     { label: "Open browser", hint: pretty(combo("browser")), run: actions.browser },
     "-",
+    { label: "Edit layout", run: editLayout },
     { label: "Settings…", hint: pretty(combo("prefs")), run: actions.prefs },
   ]);
 }
@@ -148,7 +150,7 @@ function shell() {
   grip.addEventListener("pointerdown", (e) => {
     grip.setPointerCapture(e.pointerId);
     document.body.classList.add("dragging");
-    const move = (m: PointerEvent) => { state.settings.sideWidth = Math.round(Math.max(200, Math.min(460, m.clientX))); applyLook(); side.sync(); };
+    const move = (m: PointerEvent) => { state.settings.sideWidth = Math.round(Math.max(200, Math.min(460, state.settings.sideRight ? innerWidth - m.clientX : m.clientX))); applyLook(); side.sync(); };
     const up = () => { grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); document.body.classList.remove("dragging"); save(); };
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", up);
