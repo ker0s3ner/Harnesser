@@ -101,9 +101,12 @@ main:has(.chat.fresh) #title { visibility:hidden; }
 .msg.user .doc { display:inline-flex; align-items:center; gap:5px; margin:2px 6px 6px 0; padding:4px 9px; border-radius:8px; background:var(--sel); font-size:12px; }
 .msg.user .doc svg { width:13px; height:13px; color:var(--dim); }
 .msg.ai > :first-child { margin-top:0; }
-.msg.ai h1, .msg.ai h2, .msg.ai h3 { line-height:1.35; letter-spacing:-.01em; margin:22px 0 8px; }
-.msg.ai h1 { font-size:1.35em; } .msg.ai h2 { font-size:1.2em; } .msg.ai h3 { font-size:1.05em; }
-.msg.ai li { margin:3px 0; } .msg.ai li::marker { color:var(--faint); }
+/* spacing and heading sizes follow T3 Code's chat (github.com/pingdotgg/t3code, MIT) */
+.msg.ai :where(p, ul, ol, blockquote, .code, .tablebox) { margin-block:.7em; }
+.msg.ai :where(ul, ol) { padding-inline-start:1.5em; }
+.msg.ai h1, .msg.ai h2, .msg.ai h3 { font-weight:600; line-height:1.3; letter-spacing:-.01em; margin:1.25em 0 .5em; }
+.msg.ai h1 { font-size:1.35em; } .msg.ai h2 { font-size:1.2em; } .msg.ai h3 { font-size:1.08em; }
+.msg.ai li { margin:.25em 0; } .msg.ai li::marker { color:var(--faint); }
 .msg.ai blockquote { margin:12px 0; padding:0 0 0 14px; border-left:2px solid var(--line2); color:var(--dim); }
 .msg.ai a { color:#6ea8fe; text-decoration:none; } .msg.ai a:hover { text-decoration:underline; }
 .msg.ai code { background:var(--sel); border-radius:5px; padding:1px 5px; } .msg.ai pre code { background:none; padding:0; }
@@ -342,14 +345,17 @@ code { font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-siz
 @keyframes rainbow-glow { 0%,100% { box-shadow:0 0 24px #ff6ab055; } 25% { box-shadow:0 0 24px #ffb84d55; } 50% { box-shadow:0 0 24px #5ee59a55; } 75% { box-shadow:0 0 24px #4fb8ff55; } }
 
 /* ---- backgrounds */
+html:has(body.has-bg) { background:var(--bg); } /* shows around a picture that doesn't cover the window */
 body.has-bg { background:transparent; }
-body.has-bg::before { content:""; position:fixed; inset:-30px; z-index:-2; background:var(--bg-image) center / cover no-repeat; filter:blur(var(--bg-blur)); transform-origin:center; }
+body.has-bg::before { content:""; position:fixed; inset:-30px; z-index:-2; background:var(--bg-image) var(--bg-pos) / cover no-repeat; filter:blur(var(--bg-blur)); scale:var(--bg-zoom); transform-origin:var(--bg-pos); }
 body.has-bg::after { content:""; position:fixed; inset:0; z-index:-1; background:var(--bg); opacity:var(--bg-dim); }
 body.has-bg.animate-bg::before { animation:bg-drift 50s ease-in-out infinite alternate; }
 @keyframes bg-drift { from { transform:scale(1.04) translate(0, 0); } to { transform:scale(1.14) translate(-1.6%, -1.2%); } }
 @media (prefers-reduced-motion: reduce) { body.has-bg.animate-bg::before, body.has-bg.animate-bg #bg-video { animation:none; } }
-#bg-video { position:fixed; inset:-30px; z-index:-2; width:calc(100% + 60px); height:calc(100% + 60px); object-fit:cover; filter:blur(var(--bg-blur)); transform-origin:center; pointer-events:none; }
+#bg-video { position:fixed; inset:-30px; z-index:-2; width:calc(100% + 60px); height:calc(100% + 60px); object-fit:cover; object-position:var(--bg-pos); filter:blur(var(--bg-blur)); scale:var(--bg-zoom); transform-origin:var(--bg-pos); pointer-events:none; }
 #bg-video[hidden] { display:none; }
+body.has-bg.bg-whole::before { inset:0; background-size:contain; }
+body.has-bg.bg-whole #bg-video { inset:0; width:100%; height:100%; object-fit:contain; }
 body.has-bg.animate-bg #bg-video { animation:bg-drift 50s ease-in-out infinite alternate; }
 body.has-bg.glass #sidebar { background:color-mix(in srgb, var(--sidebar) 55%, transparent); -webkit-backdrop-filter:blur(22px); backdrop-filter:blur(22px); }
 body.has-bg.glass .composer:not([data-effort="max"]):not([data-effort="ultra"]), body.has-bg.glass .msg.user, body.has-bg.glass #activity:not(.overlay), body.has-bg.glass .msg.shell, body.has-bg.glass .code
@@ -357,7 +363,7 @@ body.has-bg.glass .composer:not([data-effort="max"]):not([data-effort="ultra"]),
 body.has-bg.glass #panel { background:color-mix(in srgb, var(--bg) 70%, transparent); -webkit-backdrop-filter:blur(22px); backdrop-filter:blur(22px); }
 .swatches { display:grid; grid-template-columns:repeat(auto-fill, minmax(92px, 1fr)); gap:8px; }
 .swatch { flex-direction:column; justify-content:flex-end; height:62px; padding:4px; border:1px solid var(--line2); border-radius:10px; background-size:cover; background-position:center; }
-.swatch span { padding:0 6px; border-radius:5px; background:#000a; color:#fff; font-size:11px; }
+.swatch span { max-width:100%; box-sizing:border-box; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; padding:0 6px; border-radius:5px; background:#000a; color:#fff; font-size:11px; }
 .swatch:hover:not(:disabled) { background-color:transparent; filter:brightness(1.12); }
 .swatch.on { outline:2px solid var(--accent); outline-offset:1px; }
 .swatch.video { background-image:linear-gradient(140deg, #26242c, #0f0e12); }
@@ -941,7 +947,7 @@ body[data-theme="dark"] :is(.hljs-name, .hljs-tag, .hljs-deletion) { color:#f095
 .tablebox > button { display:flex; margin-left:auto; opacity:0; transition:opacity .15s; } .tablebox:hover > button, .tablebox > button:focus-visible { opacity:1; }
 .tablebox > button svg { width:13px; height:13px; }
 .msg.ai blockquote.admon { color:var(--text); border-left:3px solid var(--tone); background:color-mix(in srgb, var(--tone) 9%, transparent); border-radius:0 9px 9px 0; padding:8px 14px; }
-.admon > b { color:var(--tone); font-size:.92em; } .admon p { margin:2px 0; }
+.admon > b { color:var(--tone); font-size:.92em; } .msg.ai .admon p { margin:2px 0; }
 .admon-note { --tone:#4a90e2; } .admon-tip { --tone:#3fb968; } .admon-important { --tone:#a56bff; } .admon-warning { --tone:#d29922; } .admon-caution { --tone:#e5675f; }
 .msg.ai li.check-item { list-style:none; margin-left:-1.4em; } .check-item input { width:13px; height:13px; margin:0 7px 0 0; padding:0; vertical-align:-1px; accent-color:var(--accent); }
 .diagram { position:relative; margin:14px 0; padding:14px; border:1px solid var(--line2); border-radius:12px; overflow:auto; text-align:center; }

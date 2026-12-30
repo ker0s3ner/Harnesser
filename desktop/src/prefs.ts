@@ -184,15 +184,20 @@ export function preferences(tab = "general") {
       `<pre class="sample">function greet(name: string) {\n  return \`Hello, \${name}\`; // 0O 1lI\n}</pre>` +
       field("Word wrap", "Wrap long lines in code blocks.", toggle("wrap")) +
       field("Season", "A sun, falling leaves, snow or grass. Automatic follows the date (northern hemisphere).", select("season", [["auto", "Automatic"], ["spring", "Spring"], ["summer", "Summer"], ["autumn", "Autumn"], ["winter", "Winter"], ["off", "Off"]])) +
-      `<h3>Background</h3><div class="swatches">${[...BACKGROUNDS, ["color", "Colour"], ["image", "Your picture, GIF or video"]].map(([k, l]) =>
-        `<button class="swatch ${s.bg === k ? "on" : ""} ${k === "image" && pictureKind() === "video" ? "video" : ""}" data-bg="${k}" style="background-image:${esc(cssFor(k))}"><span>${l}</span></button>`).join("")}</div>
+      `<h3>Background</h3><div class="swatches">${[...BACKGROUNDS, ["color", "Colour"], ["image", "Your own"]].map(([k, l]) =>
+        `<button class="swatch ${s.bg === k ? "on" : ""} ${k === "image" && pictureKind() === "video" ? "video" : ""}" data-bg="${k}" style="background-image:${esc(cssFor(k))}" ${k === "image" ? `title="Your picture, GIF or video"` : ""}><span>${l}</span></button>`).join("")}</div>
       <input type="file" id="picture" accept="image/*,image/gif,video/mp4,video/webm,video/quicktime" hidden>` +
       (s.bg === "color" ? field("Background colour", "", `<input type="color" data-set="bgColor" value="${esc(s.bgColor)}">`) : "") +
       (s.bg === "image" ? field("Your picture, GIF or video", "", `<button id="repick">Choose another…</button>`) : "") +
+      (s.bg === "image" || cssFor(s.bg).startsWith("url(") ?
+        field("Size", "Fill the window and crop the edges, or show the whole picture with space around it.", select("bgFit", [["fill", "Fill window"], ["fit", "Whole picture"]])) +
+        field("Zoom", "", `<input type="range" min="50" max="200" data-range="bgZoom" value="${s.bgZoom}">`) +
+        field("Left and right", "", `<input type="range" min="0" max="100" data-range="bgX" value="${s.bgX}">`) +
+        field("Up and down", "", `<input type="range" min="0" max="100" data-range="bgY" value="${s.bgY}">`) : "") +
       (s.bg !== "none" ? field("Fade", "How much the background is toned down behind text.", `<input type="range" min="0" max="95" data-range="bgDim" value="${s.bgDim}">`) +
         field("Blur", "", `<input type="range" min="0" max="30" data-range="bgBlur" value="${s.bgBlur}">`) +
         field("Glass panels", "Let the background show through the sidebar and boxes.", toggle("glass")) +
-        field("Animate", "A slow drift, so it's never quite still.", toggle("bgAnimate")) : "");
+        field("Animate", "A slow drift, so it's never quite still. Off while the whole picture is shown.", toggle("bgAnimate")) : "");
     if (name === "providers") html += `<p class="none">Each tool uses its own sign-in. No API keys are stored here.</p><h3>When a plan runs out</h3>` +
       field("Automatic handoff", "Carry on with another assistant, with the conversation so far. The one with the most left goes first.", toggle("handoff")) +
       field("Fall back to local models", "When every plan is spent, use a model on this computer. It is slower and less capable.", toggle("localFallback")) +

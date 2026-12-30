@@ -79,12 +79,18 @@ function videoLayer(): HTMLVideoElement {
 export function applyBackground() {
   const s = state.settings, css = cssFor(s.bg), root = document.body.style;
   const asVideo = s.bg === "image" && pictureIsVideo();
+  // size and position only mean something for a picture; gradients and colours always fill the window
+  const isPicture = asVideo || css.startsWith("url(");
+  const whole = isPicture && s.bgFit === "fit";
   document.body.classList.toggle("has-bg", !!css || asVideo);
+  document.body.classList.toggle("bg-whole", whole);
   document.body.classList.toggle("glass", s.glass);
-  document.body.classList.toggle("animate-bg", (!!css || asVideo) && s.bgAnimate);
+  document.body.classList.toggle("animate-bg", (!!css || asVideo) && s.bgAnimate && !whole);
   root.setProperty("--bg-image", css || "none");
   root.setProperty("--bg-dim", String(Number(s.bgDim) / 100));
   root.setProperty("--bg-blur", s.bgBlur + "px");
+  root.setProperty("--bg-zoom", String(isPicture ? s.bgZoom / 100 : 1));
+  root.setProperty("--bg-pos", isPicture ? `${s.bgX}% ${s.bgY}%` : "50% 50%");
   const existing = document.getElementById("bg-video") as HTMLVideoElement | null;
   if (asVideo) {
     const v = videoLayer();

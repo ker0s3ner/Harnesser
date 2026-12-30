@@ -37,7 +37,7 @@ const DEFAULTS = {
   notify: true, toasts: true, confirmDelete: true, confirmTerminal: true, wrap: false, uiFont: "", monoFont: "", monoSize: 12.5,
   projectOrder: "name" as "name" | "recent", organize: "project" as "project" | "activity", hideNav: [] as string[], seenVersion: "", recentPages: [] as string[],
   approvals: {} as Record<string, string[]>, // by folder: allowed from now on
-  prices: [] as { model: string; as: string; input: number; output: number; read: number | null; write: number | null }[],bg: "none", bgColor: "#1f2a44", bgDim: 65, bgBlur: 0, bgAnimate: true, glass: true, ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234", home: "",
+  prices: [] as { model: string; as: string; input: number; output: number; read: number | null; write: number | null }[],bg: "none", bgColor: "#1f2a44", bgDim: 65, bgBlur: 0, bgFit: "fill", bgZoom: 100, bgX: 50, bgY: 50, bgAnimate: true, glass: true, ollama: "http://127.0.0.1:11434", lmstudio: "http://127.0.0.1:1234", home: "",
 };
 export type Settings = typeof DEFAULTS;
 

@@ -8,6 +8,17 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.6.1", groups: [
+    ["New", [
+      "Resize your background in Settings → Appearance: fill the window or show the whole picture, zoom it, and move it left, right, up or down.",
+    ]],
+    ["Fixed", [
+      "The label on your own background's tile no longer spills outside it.",
+    ]],
+    ["Changed", [
+      "Tidier spacing and headings in replies.",
+    ]],
+  ] },
   { version: "1.6.0", groups: [
     ["New", [
       "Markdown files open as a finished page that you can type straight into: the block with the cursor shows its source.",
