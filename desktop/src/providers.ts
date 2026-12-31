@@ -13,6 +13,7 @@ export type Ev =
   | { kind: "context"; used?: number; size?: number } // tokens in the model's window, and its size
   | { kind: "todos"; todos: Todo[] }
   | { kind: "phase"; text: string }
+  | { kind: "note"; text: string } // something Harnesser itself has to say
   | { kind: "limits"; windows: Record<string, { utilization?: number; resetsAt?: number }> }
   | { kind: "usage"; input: number; output: number; cost?: number }
   | { kind: "error"; text: string };
@@ -104,6 +105,7 @@ function cli(bin: string, args: string[], stdin: string, cwd: string, emit: (e: 
         if (j) line(j, (reply) => invoke("proc_stdin", { id, data: JSON.stringify(reply) + "\n" }), () => invoke("proc_eof", { id }));
       }
       else if (e.kind === "err") stderr = (stderr + e.data + "\n").slice(-1500);
+      else if (e.kind === "memory") emit({ kind: "note", text: e.data });
       else {
         if (!finished()) emit({ kind: "error", text: stderr.trim() || `${bin} exited without a reply` });
         resolve();
@@ -135,13 +137,16 @@ const claude: Provider = {
       // what it may not do on its own, it asks about over the same pipe
       if ((!t.yolo || t.plan) && t.ask) args.push("--permission-prompt-tool", "stdio", "--disallowedTools", t.plan ? "AskUserQuestion,ExitPlanMode" : "AskUserQuestion");
     }
-    if (t.guide) args.push("--append-system-prompt", t.guide);
+    // memory goes with the guide, behind the conversation and not inside the message. Sent over the pipe,
+    // because a long memory would not fit on a command line everywhere.
+    const system = [t.guide, t.memory].filter(Boolean).join("\n\n");
+    const setup = system ? JSON.stringify({ type: "control_request", request_id: "setup", request: { subtype: "initialize", appendSystemPrompt: system } }) + "\n" : "";
     const content = [
       ...t.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.data } })),
-      { type: "text", text: withMemory({ ...t, guide: "" }) },
+      { type: "text", text: t.prompt },
     ];
     let done = false, window = 0;
-    return cli("claude", args, JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n", t.cwd, emit, (e, send, eof) => {
+    return cli("claude", args, setup + JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n", t.cwd, emit, (e, send, eof) => {
       if (e.type === "control_request" && e.request?.subtype === "can_use_tool") {
         const { tool_name: tool, input, description, permission_suggestions: offers } = e.request;
         const offered: string[] = (offers ?? []).filter((o: any) => o.type === "addRules" && o.behavior === "allow")
@@ -205,6 +210,11 @@ const codex: Provider = {
     if (t.effort) args.push("-c", `model_reasoning_effort="${t.effort}"`);
     if (t.fast) args.push("-c", 'service_tier="fast"');
     args.push(...(t.yolo && !t.plan ? ["--dangerously-bypass-approvals-and-sandbox"] : ["-c", `sandbox_mode="${t.oneShot || t.plan ? "read-only" : "workspace-write"}"`]));
+    // memory is given as developer instructions, which the conversation keeps. Windows can't take that much
+    // on a command line, so there it still opens the first message.
+    const windows = navigator.userAgent.includes("Windows");
+    const system = t.session ? "" : [t.guide, t.memory].filter(Boolean).join("\n\n");
+    if (system && !windows) args.push("-c", `developer_instructions=${JSON.stringify(system)}`);
     for (const i of t.images) args.push("-i", i.path);
     if (t.images.length) args.push("--");
     if (t.session) args.push(t.session);
@@ -219,7 +229,7 @@ const codex: Provider = {
       else return;
       started.add(it.id);
     };
-    return cli("codex", args, withMemory(t), t.cwd, emit, (e) => {
+    return cli("codex", args, windows ? withMemory(t) : t.prompt, t.cwd, emit, (e) => {
       const it = e.item ?? {};
       if (e.type === "thread.started") emit({ kind: "session", id: e.thread_id });
       else if (it.type === "todo_list") emit({ kind: "todos", todos: todosOf(it.items) });
@@ -427,6 +437,7 @@ const aider: Provider = {
         if (stopped) return;
         if (e.kind === "out") { got = true; emit({ kind: "text", text: e.data + "\n" }); }
         else if (e.kind === "err") stderr = (stderr + e.data + "\n").slice(-1500);
+        else if (e.kind === "memory") emit({ kind: "note", text: e.data });
         else {
           if (e.data !== "0" || !got) emit({ kind: "error", text: stderr.trim() || "Aider exited without a reply" });
           resolve();

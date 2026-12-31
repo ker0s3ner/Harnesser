@@ -8,6 +8,15 @@ import { save, state } from "./state";
 type Release = { version: string; groups: [title: string, items: string[]][] };
 // newest first: add the next version on top when bumping package.json
 const RELEASES: Release[] = [
+  { version: "1.6.3", groups: [
+    ["New", [
+      "On a Mac, a command that a chat started is stopped if it and its helpers use more than half your computer’s memory, and the chat says so. The Terminal panel isn’t covered.",
+    ]],
+    ["Changed", [
+      "Claude and Codex get your memory and instructions as background, not pasted above your first message. Codex on Windows gets them as before.",
+      "Pasted pictures are kept in their own files, so chats save with far less disk writing.",
+    ]],
+  ] },
   { version: "1.6.2", groups: [
     ["New", [
       "Edit layout (Settings → Appearance, or right-click the window): drag and resize things right on the screen. Move the background and scroll to zoom it, put the sidebar on either side, set the width and place of the chat, raise the message box, and move or hide the summer sun.",

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type ProcEvent = { id: string; kind: "out" | "err" | "exit"; data: string };
+export type ProcEvent = { id: string; kind: "out" | "err" | "exit" | "memory"; data: string };
 const procHandlers = new Map<string, (e: ProcEvent) => void>();
 const ptyHandlers = new Map<string, (data: Uint8Array | null) => void>();
 const navHandlers = new Map<string, (url: string, loading: boolean) => void>();

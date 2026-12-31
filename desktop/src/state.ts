@@ -1,5 +1,6 @@
 import { invoke, uid } from "./api";
 import { FileChange, shelve } from "./diff";
+import { shelveImages } from "./pictures";
 import { recall } from "./memory";
 import { CustomAgent, customAgents, foundPrograms, PROVIDERS, Todo, words } from "./providers";
 
@@ -201,12 +202,14 @@ export async function load() {
   await importTerminalChats();
 }
 
-/** Chats saved before patches had their own files. The old store is copied aside first. */
+/** Chats saved before patches and pictures had their own files. The old store is copied aside first. */
 async function shelveOld() {
-  const old = state.chats.flatMap((c) => c.messages).filter((m) => m.changes?.some((f) => f.patch));
-  if (!old.length || !(await invoke("store_backup").then(() => true, () => false))) return;
+  const all = state.chats.flatMap((c) => c.messages);
+  const old = all.filter((m) => m.changes?.some((f) => f.patch)), pictured = all.filter((m) => m.images?.some((u) => u.startsWith("data:")));
+  if ((!old.length && !pictured.length) || !(await invoke("store_backup").then(() => true, () => false))) return;
   let moved = false;
   for (const m of old) moved = (await shelve(m.changes!)) || moved;
+  for (const m of pictured) moved = (await shelveImages(m)) || moved;
   if (moved) save();
 }
 

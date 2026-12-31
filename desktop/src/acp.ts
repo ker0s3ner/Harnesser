@@ -50,7 +50,7 @@ type Wire = {
   notify(method: string, params: unknown): void;
   close(): void;
 };
-type Handlers = { update(u: any): void; permission(params: any): Promise<string | undefined>; lost(why: string): void };
+type Handlers = { update(u: any): void; permission(params: any): Promise<string | undefined>; lost(why: string): void; note(text: string): void };
 
 /** Starts the agent and speaks JSON-RPC to it. */
 function connect(agent: Agent, bin: string, cwd: string, on: Handlers): Wire {
@@ -64,6 +64,7 @@ function connect(agent: Agent, bin: string, cwd: string, on: Handlers): Wire {
   };
   onProc(id, (e) => {
     if (closed) return;
+    if (e.kind === "memory") return on.note(e.data);
     if (e.kind === "err") { stderr = (stderr + e.data + "\n").slice(-1500); return; }
     if (e.kind === "exit") {
       const why = stderr.trim() || `${bin} stopped without a reply`;
@@ -151,7 +152,7 @@ export function acpProvider(agent: Agent, installed: () => string, color: string
       const done = new Promise<void>((resolve) => {
         over = resolve;
         const go = async () => {
-          wire = connect(agent, installed(), t.cwd, { update, permission, lost: () => {} });
+          wire = connect(agent, installed(), t.cwd, { update, permission, lost: () => {}, note: (text) => emit({ kind: "note", text }) });
           const hello = await wire.call("initialize", INIT);
           const can = hello.agentCapabilities ?? {};
           const resume = !!can.sessionCapabilities?.resume;

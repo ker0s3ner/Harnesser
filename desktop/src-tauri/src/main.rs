@@ -8,6 +8,8 @@ mod changes;
 mod codex;
 mod logs;
 mod maps;
+#[cfg(target_os = "macos")]
+mod memguard;
 mod news;
 mod opener;
 mod procs;
@@ -41,7 +43,7 @@ fn main() {
         .manage(widget::Widgets::default())
         .manage(team::Team::default())
         .register_uri_scheme_protocol("widget", widget::serve)
-        .setup(|app| { opener::watch(app.handle().clone()); team::resume(app.handle().clone()); Ok(()) })
+        .setup(|app| { opener::watch(app.handle().clone()); procs::guard_memory(app.handle().clone()); team::resume(app.handle().clone()); Ok(()) })
         .invoke_handler(tauri::generate_handler![
             procs::env_info, procs::proc_start, procs::acp_allow, procs::acp_start, procs::proc_capture, procs::shell_start, procs::proc_stdin, procs::proc_eof,
             procs::proc_kill, procs::http_get, procs::http_stream,

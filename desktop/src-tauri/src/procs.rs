@@ -18,12 +18,12 @@ fn catalogued() -> Vec<String> {
 enum Ctl { Input(String), Eof, Kill }
 
 #[derive(Default)]
-pub struct Procs(Mutex<HashMap<String, mpsc::UnboundedSender<Ctl>>>, Mutex<std::collections::HashSet<u32>>, Mutex<Vec<String>>);
+pub struct Procs(Mutex<HashMap<String, mpsc::UnboundedSender<Ctl>>>, Mutex<HashMap<u32, String>>, Mutex<Vec<String>>);
 
 impl Procs {
     /// On quit: a dev server left running by an agent goes too.
     pub fn kill_all(&self) {
-        for pid in self.1.lock().unwrap().drain() { kill_tree(pid); }
+        for (pid, _) in self.1.lock().unwrap().drain() { kill_tree(pid); }
     }
 }
 
@@ -87,6 +87,27 @@ fn emit(app: &AppHandle, id: &str, kind: &'static str, data: String) {
     let _ = app.emit_to("main", "proc", ProcEvent { id: id.into(), kind, data });
 }
 
+/// Several times a second, while chats are running anything: a runaway can take gigabytes in one.
+pub fn guard_memory(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(move || {
+        let limit = crate::memguard::limit();
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let running = app.state::<Procs>().1.lock().unwrap().clone();
+            if running.is_empty() { continue; }
+            let roots: Vec<u32> = running.keys().copied().collect();
+            for (root, stopped) in crate::memguard::sweep(&roots, limit) {
+                let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+                let text = format!("Harnesser stopped {} at {:.1} GB of memory (the limit is {:.0} GB).", stopped.name, gb(stopped.bytes), gb(limit));
+                if let Some(id) = running.get(&root) { emit(&app, id, "memory", text); }
+            }
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 /// Run a command, streaming complete lines ("out"/"err") or raw chunks, then "exit" with the code.
 fn launch(app: AppHandle, id: String, mut cmd: Command, stdin: Option<String>, keep_stdin: bool, lines: bool) -> Result<(), String> {
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -95,7 +116,7 @@ fn launch(app: AppHandle, id: String, mut cmd: Command, stdin: Option<String>, k
     app.state::<Procs>().0.lock().unwrap().insert(id.clone(), tx);
     tauri::async_runtime::spawn(async move {
         let pid = child.id().unwrap_or(0);
-        if pid > 0 { app.state::<Procs>().1.lock().unwrap().insert(pid); }
+        if pid > 0 { app.state::<Procs>().1.lock().unwrap().insert(pid, id.clone()); }
         let mut input = child.stdin.take();
         if let (Some(text), Some(w)) = (stdin, input.as_mut()) {
             let _ = w.write_all(text.as_bytes()).await;

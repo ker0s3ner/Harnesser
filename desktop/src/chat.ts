@@ -23,6 +23,7 @@ import { cap, effortsFor, fullName, loadCatalog, modelName } from "./picker";
 import { asset } from "./asset";
 import { giftsHtml } from "./gifts";
 import { changesCard, fillDiff, parsePatch, shelve } from "./diff";
+import { fillPictures, picture, shelveImages } from "./pictures";
 import { documentCards, madeCard } from "./made";
 import { lasted, replies, summary } from "./turns";
 import { exhausted, refreshCodex, until, windows } from "./usage";
@@ -480,10 +481,11 @@ export class ChatView {
   private sent(m: Msg, n: number): Part {
     const long = m.text.length > 700 || m.text.split("\n").length > 12, open = this.opened.has(`u${n}`);
     return { key: `m${n}`, sig: `${m.text}|${m.images?.length ?? 0}|${m.docs?.length ?? 0}|${open}`, build: () => {
-      const el = node(`<div class="msg user${long && !open ? " clamped" : ""}" data-n="${n}">${(m.images ?? []).map((u) => `<img src="${esc(u)}">`).join("")}${(m.docs ?? []).map((d) => `<span class="doc">${I.file}${esc(d)}</span>`).join("")}<div>${esc(m.text)}</div>${long ? `<button class="more" data-k="u${n}">${open ? "Show less" : "Show more"}</button>` : ""}</div>`);
+      const el = node(`<div class="msg user${long && !open ? " clamped" : ""}" data-n="${n}">${(m.images ?? []).map(picture).join("")}${(m.docs ?? []).map((d) => `<span class="doc">${I.file}${esc(d)}</span>`).join("")}<div>${esc(m.text)}</div>${long ? `<button class="more" data-k="u${n}">${open ? "Show less" : "Show more"}</button>` : ""}</div>`);
       const text = el.querySelector<HTMLElement>(":scope > div")!;
       if (/(^|\s)[@$]|^\//.test(m.text)) text.innerHTML = paint(m.text, true);
       chips(text);
+      fillPictures(el);
       return el;
     } };
   }
@@ -809,7 +811,7 @@ function shell(chat: Chat, command: string) {
       // after a failed command, what was queued waits for you
       if (jumped.delete(chat.id) || e.data === "0") setTimeout(() => drain(chat));
     }
-    else add(e.data);
+    else add(e.kind === "memory" ? `\n[${e.data}]` : e.data);
   });
   running.set(chat.id, { label: `$ ${command}`, since: Date.now(), stop: () => invoke("proc_kill", { id }), input: (t) => { add(t); invoke("proc_stdin", { id, data: t }); } });
   changed(chat);
@@ -874,7 +876,9 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
   const at = chat.messages.length;
   // a finished list belongs to the last request
   if (chat.todos?.every((t) => t.status === "completed")) chat.todos = undefined;
-  chat.messages.push({ role: "user", text: prompt, images: images.map((i) => `data:${i.mime};base64,${i.data}`), docs: docs.map((d) => d.name) });
+  const sent: Msg = { role: "user", text: prompt, images: images.map((i) => `data:${i.mime};base64,${i.data}`), docs: docs.map((d) => d.name) };
+  chat.messages.push(sent);
+  void shelveImages(sent).then((moved) => moved && save());
   chat.settled = undefined;
   let stopped = false, stop = () => {};
   const run: Running = { label: chat.title, since: Date.now(), phase: "Thinking", stop: () => { stopped = true; withdraw(chat.id); stop(); } };
@@ -932,6 +936,7 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
           if (last.role === "thought") last.text = (last.text + e.text).slice(-12_000);
           else chat.messages.push({ role: "thought", text: e.text });
         } else if (e.kind === "context") chat.context = { ...chat.context, ...(e.used ? { used: e.used } : {}), ...(e.size ? { size: e.size } : {}) };
+        else if (e.kind === "note") { chat.messages.push({ role: "note", text: e.text }); reply = null; }
         else if (e.kind === "todos") { chat.todos = e.todos; reply = null; }
         else if (e.kind === "limits") Object.assign(state.limits, e.windows);
         else if (e.kind === "usage") { chat.tokens = e.input + e.output; chat.cost = (chat.cost ?? 0) + (e.cost ?? 0); }
@@ -947,7 +952,8 @@ export async function turn(chat: Chat, prompt: string, images: Turn["images"] = 
 
       let model = chat.model;
       if (!model && (provider.local || key === "qwen")) model = (await provider.models(state.settings))[0]?.[0] ?? "";
-      const memory = session ? "" : await briefing(chat);
+      // Claude takes it apart from the message, so it can be given every time without repeating in the chat
+      const memory = session && key !== "claude" ? "" : await briefing(chat);
       if (stopped) break;
       limit = "";
       failed = false;
